@@ -21,7 +21,7 @@ import {
 } from "@freeappstore/sdk/ui";
 
 // ========================================================
-// CSVGUARD STUDIO — APP WORKSPACE
+// CSVGUARD — APP WORKSPACE
 // Single app brand, multiple files, validation,
 // pagination, editing and quality reports.
 // ========================================================
@@ -106,6 +106,7 @@ type IconName =
 type ParsedFile = {
   headers: string[];
   rows: string[][];
+  csvDelimiter?: string;
   jsonRecords?: JsonRecord[];
   xmlSource?: string;
 };
@@ -357,13 +358,12 @@ function Icon({
 // ========================================================
 
 function parseCSV(text: string): ParsedFile {
-  const result = Papa.parse<string[]>(
-    text.replace(/^\uFEFF/, ""),
-    {
-      delimiter: ",",
-      skipEmptyLines: "greedy",
-    }
-  );
+  const source = text.replace(/^\uFEFF/, "");
+  // Inspect the header so punctuation in data fields cannot select the delimiter.
+  const headerWidth = (delimiter: string) =>
+    Papa.parse<string[]>(source, { delimiter, preview: 1, skipEmptyLines: "greedy" }).data[0]?.length ?? 0;
+  const delimiter = headerWidth(";") > headerWidth(",") ? ";" : ",";
+  const result = Papa.parse<string[]>(source, { delimiter, skipEmptyLines: true });
 
   if (result.errors.length) {
     throw new Error(
@@ -371,13 +371,14 @@ function parseCSV(text: string): ParsedFile {
     );
   }
 
-  if (result.data.length < 2) {
+  const records = result.data.filter(row => row.length > 1 || !isMissing(row[0]));
+  if (records.length < 2) {
     throw new Error(
       "CSV requires column headers and at least one row."
     );
   }
 
-  const headers = result.data[0].map(
+  const headers = records[0].map(
     (value, index) =>
       value.trim() || `Column ${index + 1}`
   );
@@ -388,7 +389,7 @@ function parseCSV(text: string): ParsedFile {
     );
   }
 
-  const rows = result.data.slice(1);
+  const rows = records.slice(1);
 
   if (
     rows.some(
@@ -400,7 +401,7 @@ function parseCSV(text: string): ParsedFile {
     );
   }
 
-  return { headers, rows };
+  return { headers, rows, csvDelimiter: delimiter };
 }
 
 // ========================================================
@@ -1083,6 +1084,19 @@ function analyse(
 // EXPORT CORRECTED DATASET
 // ========================================================
 
+function editedJsonValue(original: JsonValue | undefined, value: string): JsonValue {
+  const text = value.trim();
+  if (typeof original === "number" && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) {
+    const number = Number(text);
+    if (Number.isFinite(number)) return number;
+  }
+  if (typeof original === "boolean") {
+    if (/^(true|yes|1)$/i.test(text)) return true;
+    if (/^(false|no|0)$/i.test(text)) return false;
+  }
+  return value;
+}
+
 function exportCorrected(file: DataFile): void {
   if (file.format === "csv") {
     const csv = Papa.unparse(
@@ -1091,6 +1105,7 @@ function exportCorrected(file: DataFile): void {
         ...file.rows,
       ],
       {
+        delimiter: file.csvDelimiter ?? ",",
         escapeFormulae: true,
       }
     );
@@ -1118,8 +1133,7 @@ function exportCorrected(file: DataFile): void {
             file.rows[rowIndex][columnIndex] !==
             file.originalRows[rowIndex][columnIndex]
           ) {
-            copy[header] =
-              file.rows[rowIndex][columnIndex];
+            copy[header] = editedJsonValue(original[header], file.rows[rowIndex][columnIndex]);
           }
         }
       );
@@ -1154,7 +1168,7 @@ function createReport(
   inferred: FieldType[]
 ) {
   return {
-    application: "CSVGuard Studio",
+    application: "CSVGuard",
     generatedAt: new Date().toISOString(),
 
     fileName: file.name,
@@ -1376,7 +1390,7 @@ function printReport(
   add(
     doc.body,
     "h1",
-    "CSVGuard Studio — Quality Report"
+    "CSVGuard — Quality Report"
   );
 
   add(
@@ -1707,18 +1721,12 @@ function Workspace() {
     const failures: string[] = [];
     const accepted: DataFile[] = [];
 
-    if (incoming.length > available) {
-      failures.push(
-        `You can keep up to ${MAX_OPEN_FILES} files open. Remove some files to add more.`
-      );
-    }
+    for (const candidate of incoming) {
+      if (accepted.length >= available) {
+        failures.push(`You can keep up to ${MAX_OPEN_FILES} files open. Remove some files to add more.`);
+        break;
+      }
 
-    for (
-      const candidate of incoming.slice(
-        0,
-        Math.max(available, 0)
-      )
-    ) {
       const extension = candidate.name
         .split(".")
         .pop()
@@ -1736,10 +1744,12 @@ function Workspace() {
         continue;
       }
 
-      if (
-        candidate.size === 0 ||
-        candidate.size > MAX_FILE_SIZE
-      ) {
+      if (candidate.size === 0) {
+        failures.push(`${candidate.name}: file is empty.`);
+        continue;
+      }
+
+      if (candidate.size > MAX_FILE_SIZE) {
         failures.push(
           `${candidate.name}: file must be 20 MB or smaller.`
         );
@@ -2360,7 +2370,7 @@ function Workspace() {
 
         <nav
           aria-label="Mobile workspace navigation"
-          className="flex gap-2 overflow-x-auto border-b border-[#263347] bg-[#101827] px-3 py-2 lg:hidden"
+          className="flex flex-wrap gap-2 border-b border-[#263347] bg-[#101827] px-3 py-2 lg:hidden"
         >
           {SIDEBAR_ITEMS.map(item => (
             <button
@@ -2948,10 +2958,7 @@ function Workspace() {
                                 : "border-[#35445B] bg-[#202D40] text-slate-300 hover:bg-[#2B3A50]"
                             }`}
                           >
-                            {value === "all"
-                              ? "All"
-                              : value[0].toUpperCase() +
-                                value.slice(1)}
+                            {{ all: "All rows", missing: "Rows with missing cells", invalid: "Rows with invalid cells", duplicates: "Duplicate rows" }[value]}
 
                             {" ("}
 
@@ -3491,17 +3498,17 @@ function Metrics({
       color: "text-slate-200",
     },
     {
-      label: "Missing",
+      label: "Missing cells",
       value: result.missingCount,
       color: "text-amber-300",
     },
     {
-      label: "Invalid",
+      label: "Invalid cells",
       value: result.invalidCount,
       color: "text-rose-300",
     },
     {
-      label: "Duplicates",
+      label: "Duplicate rows",
       value: result.duplicateRows.size,
       color: "text-violet-300",
     },
@@ -3719,10 +3726,10 @@ function EditableCell({
   onCommit: (value: string) => void;
 }) {
   const [draft, setDraft] =
-    useState(value);
+    useState(isMissing(value) ? "" : value);
 
   useEffect(
-    () => setDraft(value),
+    () => setDraft(isMissing(value) ? "" : value),
     [value]
   );
 
@@ -3743,8 +3750,10 @@ function EditableCell({
           setDraft(event.target.value)
         }
         onBlur={() => {
-          if (draft !== value) {
-            onCommit(draft);
+          const committed = isMissing(draft) ? "" : draft;
+          setDraft(committed);
+          if (committed !== (isMissing(value) ? "" : value)) {
+            onCommit(committed);
           }
         }}
         onKeyDown={event => {
@@ -3908,14 +3917,14 @@ function About() {
 
       <SectionHeading
         eyebrow="About this application"
-        title="CSVGuard Studio"
+        title="CSVGuard"
         description="A browser-based workspace for structured data cleaning and validation."
       />
 
       <div className={`${CSS.panel} space-y-4 p-6 text-sm leading-7 text-slate-300`}>
 
         <p>
-          CSVGuard Studio supports multiple CSV,
+          CSVGuard supports multiple CSV,
           flat JSON and flat XML files. Up to five
           datasets can be open, with a configured
           maximum of 20 MB per file.
