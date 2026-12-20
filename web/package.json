@@ -10,7 +10,7 @@
     "generate:icons": "pwa-assets-generator --manifest=false"
   },
   "dependencies": {
-    "@freeappstore/sdk": "^0.16.39",
+    "@freeappstore/sdk": "^0.22.23",
     "papaparse": "^5.7.1",
     "react": "^19",
     "react-dom": "^19"
