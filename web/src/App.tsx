@@ -1,232 +1,50 @@
-
 import {
-  memo,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
-  type DragEvent,
   type ReactNode,
 } from "react";
-
 import Papa from "papaparse";
-
 import { initApp } from "@freeappstore/sdk";
+import { type NavItem, Shell } from "@freeappstore/sdk/ui";
 
-import {
-  type NavItem,
-  Shell,
-} from "@freeappstore/sdk/ui";
-
-// ========================================================
-// CSVGUARD — APP WORKSPACE
-// Single app brand, multiple files, validation,
-// pagination, editing and quality reports.
-// ========================================================
-
-export const fas = initApp({
-  appId: "csvguard-lite",
-});
+// Keep the FreeAppStore SDK and navigation used by the working app.
+export const fas = initApp({ appId: "csvguard-lite" });
 
 const NAV: NavItem[] = [
-  {
-    label: "Home",
-    href: "/",
-    title: "CSVGuard — Workspace",
-  },
-  {
-    label: "About",
-    href: "/about",
-    title: "About CSVGuard",
-  },
+  { label: "Home", href: "/", title: "CSVGuard — Home", icon: <Icon name="home" size={22}/> },
+  { label: "Records", href: "/records", title: "CSVGuard — Records", icon: <Icon name="rows" size={22}/> },
+  { label: "Export", href: "/export", title: "CSVGuard — Export", icon: <Icon name="download" size={22}/> },
 ];
 
-const MAX_FILE_SIZE = 20 * 1024 * 1024;
-const MAX_OPEN_FILES = 5;
-
-const PUBLIC_URL =
-  "https://csvguard-lite.freeappstore.online/";
+const MAX_FILE_SIZE = 3 * 1024 * 1024;
+const MAX_DATASETS = 10;
+const MAX_EXPORT_BYTES = 64 * 1024 * 1024;
 
 type FileFormat = "csv" | "json" | "xml";
+type TableView = "all" | "missing" | "duplicates";
+type JsonValue = string | number | boolean | null;
+type JsonRecord = Record<string, JsonValue>;
 
-type JsonValue =
-  | string
-  | number
-  | boolean
-  | null;
-
-type JsonRecord =
-  Record<string, JsonValue>;
-
-type FieldType =
-  | "text"
-  | "integer"
-  | "decimal"
-  | "date"
-  | "email"
-  | "boolean";
-
-type TypeChoice = "auto" | FieldType;
-
-type IssueType =
-  | "Missing"
-  | "Invalid"
-  | "Duplicate";
-
-type Screen =
-  | "overview"
-  | "files"
-  | "editor"
-  | "issues"
-  | "reports";
-
-type RowFilter =
-  | "all"
-  | "missing"
-  | "invalid"
-  | "duplicates";
-
-type IconName =
-  | "overview"
-  | "files"
-  | "editor"
-  | "issues"
-  | "reports"
-  | "plus"
-  | "upload"
-  | "download"
-  | "trash"
-  | "share"
-  | "check"
-  | "search"
-  | "arrow";
-
-type ParsedFile = {
+type ParsedData = {
   headers: string[];
   rows: string[][];
-  csvDelimiter?: string;
   jsonRecords?: JsonRecord[];
   xmlSource?: string;
 };
 
-type DataFile = ParsedFile & {
-  id: string;
-  name: string;
+type Dataset = ParsedData & {
+  id: number;
   format: FileFormat;
-  size: number;
+  fileName: string;
+  fileSize: number;
   originalRows: string[][];
-  overrides: Record<string, TypeChoice>;
-  editedCount: number;
 };
 
-type Issue = {
-  rowNumber: number;
-  column: string;
-  value: string;
-  type: IssueType;
-  explanation: string;
-};
-
-type Analysis = {
-  issues: Issue[];
-  invalidCells: Map<string, string>;
-  missingRows: Set<number>;
-  invalidRows: Set<number>;
-  duplicateRows: Set<number>;
-
-  missingCount: number;
-  invalidCount: number;
-  extraCopies: number;
-
-  completeness: number;
-  validity: number;
-  uniqueness: number;
-  score: number;
-};
-
-type IndexedRow = {
-  row: string[];
-  rowIndex: number;
-};
-
-const FIELD_TYPES: FieldType[] = [
-  "text",
-  "integer",
-  "decimal",
-  "date",
-  "email",
-  "boolean",
-];
-
-const SIDEBAR_ITEMS: {
-  id: Screen;
-  label: string;
-  icon: IconName;
-  description: string;
-}[] = [
-  {
-    id: "overview",
-    label: "Overview",
-    icon: "overview",
-    description: "Dataset health and statistics",
-  },
-  {
-    id: "files",
-    label: "My Files",
-    icon: "files",
-    description: "Manage uploaded datasets",
-  },
-  {
-    id: "editor",
-    label: "Data Editor",
-    icon: "editor",
-    description: "Inspect, validate and edit",
-  },
-  {
-    id: "issues",
-    label: "Data Issues",
-    icon: "issues",
-    description: "Review detected problems",
-  },
-  {
-    id: "reports",
-    label: "Reports",
-    icon: "reports",
-    description: "Download quality reports",
-  },
-];
-
-// ========================================================
-// DESIGN SYSTEM
-// ========================================================
-
-const CSS = {
-  panel:
-    "rounded-2xl border border-[#29374B] bg-[#182335] shadow-sm shadow-black/10",
-
-  inner:
-    "rounded-xl border border-[#29374B] bg-[#101827]",
-
-  input:
-    "rounded-lg border border-[#35445B] bg-[#101827] px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20",
-
-  primary:
-    "inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-40",
-
-  secondary:
-    "inline-flex items-center justify-center gap-2 rounded-lg border border-[#35445B] bg-[#202D40] px-4 py-2.5 text-sm font-semibold text-slate-200 transition-colors hover:bg-[#2B3A50] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-40",
-};
-
-const isMissing = (value: string) =>
-  value.trim() === "";
-
-const cellKey = (row: number, column: number) =>
-  `${row}:${column}`;
-
-const fileStem = (name: string) =>
-  name.replace(/\.[^.]+$/, "");
+const isMissing = (value: string) => value.trim() === "";
 
 function formatSize(bytes: number): string {
   return bytes >= 1024 * 1024
@@ -234,3726 +52,1005 @@ function formatSize(bytes: number): string {
     : `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-// ========================================================
-// CONSISTENT SVG ICONS
-// ========================================================
-
-function Icon({
-  name,
-  size = 18,
-}: {
-  name: IconName;
-  size?: number;
-}) {
-  const paths: Record<IconName, ReactNode> = {
-    overview: (
-      <>
-        <rect x="3" y="3" width="7" height="7" rx="1" />
-        <rect x="14" y="3" width="7" height="7" rx="1" />
-        <rect x="3" y="14" width="7" height="7" rx="1" />
-        <rect x="14" y="14" width="7" height="7" rx="1" />
-      </>
-    ),
-
-    files: (
-      <>
-        <path d="M6 3h9l5 5v13H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
-        <path d="M15 3v5h5" />
-        <path d="M8 13h8M8 17h8" />
-      </>
-    ),
-
-    editor: (
-      <>
-        <rect x="3" y="4" width="18" height="16" rx="2" />
-        <path d="M3 10h18M9 10v10M15 10v10" />
-      </>
-    ),
-
-    issues: (
-      <>
-        <path d="M10.3 3.6 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.6a2 2 0 0 0-3.4 0Z" />
-        <path d="M12 9v4" />
-        <path d="M12 17h.01" />
-      </>
-    ),
-
-    reports: (
-      <>
-        <path d="M5 3h10l4 4v14H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
-        <path d="M15 3v5h4" />
-        <path d="M8 16v-3M12 16V10M16 16v-5" />
-      </>
-    ),
-
-    plus: <path d="M12 5v14M5 12h14" />,
-
-    upload: (
-      <>
-        <path d="M12 16V4M7 9l5-5 5 5" />
-        <path d="M4 16v4h16v-4" />
-      </>
-    ),
-
-    download: (
-      <>
-        <path d="M12 4v12M7 11l5 5 5-5" />
-        <path d="M4 18v3h16v-3" />
-      </>
-    ),
-
-    trash: (
-      <>
-        <path d="M4 7h16M9 7V4h6v3" />
-        <path d="M6 7l1 14h10l1-14" />
-        <path d="M10 11v6M14 11v6" />
-      </>
-    ),
-
-    share: (
-      <>
-        <path d="M12 15V3M7 8l5-5 5 5" />
-        <path d="M5 13v7h14v-7" />
-      </>
-    ),
-
-    check: (
-      <path d="M5 12l4 4L19 6" />
-    ),
-
-    search: (
-      <>
-        <circle cx="11" cy="11" r="7" />
-        <path d="m16 16 5 5" />
-      </>
-    ),
-
-    arrow: (
-      <>
-        <path d="M5 12h14" />
-        <path d="m13 6 6 6-6 6" />
-      </>
-    ),
-  };
-
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {paths[name]}
-    </svg>
-  );
+function fileStem(name: string): string {
+  return name.replace(/\.[^.]+$/, "");
 }
 
-// ========================================================
-// CSV PARSER
-// ========================================================
+// ------------------- CSV -------------------
+function parseCSV(source: string): ParsedData {
+  const result = Papa.parse<string[]>(source.replace(/^\uFEFF/, ""), {
+    delimiter: ",",
+    skipEmptyLines: "greedy",
+  });
 
-function parseCSV(text: string): ParsedFile {
-  const source = text.replace(/^\uFEFF/, "");
-  // Inspect the header so punctuation in data fields cannot select the delimiter.
-  const headerWidth = (delimiter: string) =>
-    Papa.parse<string[]>(source, { delimiter, preview: 1, skipEmptyLines: "greedy" }).data[0]?.length ?? 0;
-  const delimiter = headerWidth(";") > headerWidth(",") ? ";" : ",";
-  const result = Papa.parse<string[]>(source, { delimiter, skipEmptyLines: true });
-
-  if (result.errors.length) {
-    throw new Error(
-      `CSV parsing error: ${result.errors[0].message}`
-    );
+  if (result.errors.length > 0) {
+    throw new Error(`CSV parsing failed: ${result.errors[0].message}`);
+  }
+  if (result.data.length < 2) {
+    throw new Error("CSV must contain a header and at least one data row.");
   }
 
-  const records = result.data.filter(row => row.length > 1 || !isMissing(row[0]));
-  if (records.length < 2) {
-    throw new Error(
-      "CSV requires column headers and at least one row."
-    );
-  }
-
-  const headers = records[0].map(
-    (value, index) =>
-      value.trim() || `Column ${index + 1}`
+  const headers = result.data[0].map(
+    (name, index) => name.trim() || `Column ${index + 1}`
   );
-
   if (new Set(headers).size !== headers.length) {
-    throw new Error(
-      "CSV column headers must be unique."
-    );
+    throw new Error("CSV column headers must be unique.");
   }
 
-  const rows = records.slice(1);
-
-  if (
-    rows.some(
-      row => row.length !== headers.length
-    )
-  ) {
-    throw new Error(
-      "Some CSV records contain an incorrect number of columns."
-    );
+  const rows = result.data.slice(1);
+  if (rows.some((row) => row.length !== headers.length)) {
+    throw new Error("Some CSV rows have a different number of columns.");
   }
-
-  return { headers, rows, csvDelimiter: delimiter };
+  return { headers, rows };
 }
 
-// ========================================================
-// JSON PARSER
-// ========================================================
-
-function isFlatRecord(
-  value: unknown
-): value is JsonRecord {
+// ------------------- JSON -------------------
+function isFlatJsonRecord(value: unknown): value is JsonRecord {
   return (
     value !== null &&
     typeof value === "object" &&
     !Array.isArray(value) &&
     Object.values(value).every(
-      field =>
+      (field) =>
         field === null ||
         typeof field === "string" ||
         typeof field === "boolean" ||
-        (
-          typeof field === "number" &&
-          Number.isFinite(field)
-        )
+        (typeof field === "number" && Number.isFinite(field))
     )
   );
 }
 
-function parseJSON(text: string): ParsedFile {
-  const parsed: unknown = JSON.parse(
-    text.replace(/^\uFEFF/, "")
-  );
-
+function parseJSON(source: string): ParsedData {
+  const value: unknown = JSON.parse(source.replace(/^\uFEFF/, ""));
   if (
-    !Array.isArray(parsed) ||
-    !parsed.length ||
-    !parsed.every(isFlatRecord)
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    !value.every(isFlatJsonRecord)
   ) {
-    throw new Error(
-      "JSON must contain a non-empty array of flat objects."
-    );
+    throw new Error("JSON must be a non-empty array of flat objects.");
   }
 
-  const records = parsed as JsonRecord[];
-
-  const headers = [
-    ...new Set(
-      records.flatMap(
-        record => Object.keys(record)
-      )
-    ),
-  ];
-
-  if (!headers.length) {
-    throw new Error(
-      "JSON records do not contain any fields."
-    );
-  }
-
-  const rows = records.map(
-    record =>
-      headers.map(header => {
-        const value = record[header];
-
-        return value == null
-          ? ""
-          : String(value);
-      })
+  const records = value as JsonRecord[];
+  const headers = Array.from(
+    new Set(records.flatMap((record) => Object.keys(record)))
   );
+  if (headers.length === 0) {
+    throw new Error("JSON records do not contain any fields.");
+  }
 
-  return {
-    headers,
-    rows,
-    jsonRecords: records,
-  };
+  const rows = records.map((record) =>
+    headers.map((header) => {
+      const field = Object.prototype.hasOwnProperty.call(record, header) ? record[header] : undefined;
+      return field === null || field === undefined ? "" : String(field);
+    })
+  );
+  return { headers, rows, jsonRecords: records };
 }
 
-// ========================================================
-// XML PARSER
-// ========================================================
+// ------------------- XML -------------------
+function readXML(source: string): Document {
+  // Tolerate old CSVGuard exports that accidentally had duplicate declarations.
+  let text = source.replace(/^\uFEFF/, "").trimStart();
+  text = text.replace(/^(?:<\?xml\s+[^?]*\?>\s*)+/i, "");
 
-function readXML(text: string): Document {
-  const cleaned = text
-    .replace(/^\uFEFF/, "")
-    .trimStart()
-    .replace(
-      /^(?:<\?xml\s+[^?]*\?>\s*)+/i,
-      ""
-    );
-
-  if (/<!(?:DOCTYPE|ENTITY)\b/i.test(cleaned)) {
-    throw new Error(
-      "XML DTDs and entities are not supported."
-    );
+  if (/<!(?:DOCTYPE|ENTITY)\b/i.test(text)) {
+    throw new Error("XML DTDs and entities are not supported.");
   }
 
-  const document = new DOMParser().parseFromString(
-    cleaned,
-    "application/xml"
+  const xml = new DOMParser().parseFromString(text, "application/xml");
+  const parseError = Array.from(xml.getElementsByTagName("*")).find(
+    (element) => element.localName === "parsererror"
   );
-
-  if (
-    Array.from(
-      document.getElementsByTagName("*")
-    ).some(
-      element => element.localName === "parsererror"
-    )
-  ) {
-    throw new Error("Invalid XML document.");
+  if (parseError || !xml.documentElement) {
+    const message = parseError?.textContent
+      ?.replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 180);
+    throw new Error(message ? `Invalid XML: ${message}` : "Invalid XML file.");
   }
-
-  return document;
+  return xml;
 }
 
-function parseXML(text: string): ParsedFile {
-  const xml = readXML(text);
+function parseXML(source: string): ParsedData {
+  const xml = readXML(source);
   const root = xml.documentElement;
   const records = Array.from(root.children);
 
-  if (!records.length) {
-    throw new Error(
-      "XML requires repeating record elements."
-    );
+  if (records.length === 0) {
+    throw new Error("XML must contain repeating record elements.");
   }
-
-  if (
-    root.namespaceURI ||
-    records.some(record => record.namespaceURI)
-  ) {
-    throw new Error(
-      "XML namespaces are not supported."
-    );
+  if (root.namespaceURI || records.some((record) => record.namespaceURI)) {
+    throw new Error("XML namespaces are not supported.");
   }
-
-  if (
-    records.some(
-      record =>
-        record.tagName !== records[0].tagName
-    )
-  ) {
-    throw new Error(
-      "Every XML record must use the same tag."
-    );
+  if (records.some((record) => record.tagName !== records[0].tagName)) {
+    throw new Error("Every XML record must use the same element name.");
   }
 
   const headers: string[] = [];
-
   for (const record of records) {
     const seen = new Set<string>();
-
-    if (
-      Array.from(record.childNodes).some(
-        node =>
-          node.nodeType === 3 &&
-          Boolean(node.textContent?.trim())
-      )
-    ) {
-      throw new Error(
-        "Mixed-content XML records are not supported."
-      );
+    const mixedText = Array.from(record.childNodes).some(
+      (node) => node.nodeType === 3 && Boolean(node.textContent?.trim())
+    );
+    if (mixedText) {
+      throw new Error("XML records must contain fields, not mixed text.");
     }
 
-    for (
-      const field of Array.from(record.children)
-    ) {
-      if (
-        field.children.length ||
-        field.namespaceURI
-      ) {
-        throw new Error(
-          "Only flat XML records are supported."
-        );
+    for (const field of Array.from(record.children)) {
+      if (field.children.length > 0 || field.namespaceURI) {
+        throw new Error("Only flat XML fields are supported.");
       }
-
       if (seen.has(field.tagName)) {
-        throw new Error(
-          `Repeated XML field: ${field.tagName}`
-        );
+        throw new Error(`Repeated XML field: ${field.tagName}`);
       }
-
       seen.add(field.tagName);
-
-      if (!headers.includes(field.tagName)) {
-        headers.push(field.tagName);
-      }
+      if (!headers.includes(field.tagName)) headers.push(field.tagName);
     }
   }
-
-  if (!headers.length) {
-    throw new Error(
-      "XML records have no fields."
-    );
+  if (headers.length === 0) {
+    throw new Error("XML records do not contain any fields.");
   }
 
-  const rows = records.map(
-    record =>
-      headers.map(
-        header =>
-          Array.from(record.children).find(
-            field => field.tagName === header
-          )?.textContent ?? ""
-      )
-  );
-
-  return {
-    headers,
-    rows,
-    xmlSource: text,
-  };
-}
-
-// ========================================================
-// XML EXPORT
-// ========================================================
-
-function exportXML(file: DataFile): string {
-  if (!file.xmlSource) {
-    throw new Error(
-      "Original XML content is unavailable."
-    );
-  }
-
-  const xml = readXML(file.xmlSource);
-
-  const records = Array.from(
-    xml.documentElement.children
-  );
-
-  file.rows.forEach((row, rowIndex) => {
-    file.headers.forEach(
-      (header, columnIndex) => {
-        if (
-          row[columnIndex] ===
-          file.originalRows[rowIndex][columnIndex]
-        ) {
-          return;
-        }
-
-        const record = records[rowIndex];
-
-        let field = Array.from(
-          record.children
-        ).find(
-          element => element.tagName === header
-        );
-
-        if (!field) {
-          field = xml.createElement(header);
-          record.appendChild(field);
-        }
-
-        field.textContent = row[columnIndex];
-      }
-    );
-  });
-
-  return (
-    '<?xml version="1.0" encoding="UTF-8"?>\n' +
-    new XMLSerializer().serializeToString(
-      xml.documentElement
+  const rows = records.map((record) =>
+    headers.map(
+      (header) =>
+        Array.from(record.children).find((field) => field.tagName === header)
+          ?.textContent ?? ""
     )
   );
+  return { headers, rows, xmlSource: source };
 }
 
-// ========================================================
-// DOWNLOAD HELPERS
-// ========================================================
+function exportXML(dataset: Dataset): string {
+  if (!dataset.xmlSource) throw new Error("Original XML is unavailable.");
+  const xml = readXML(dataset.xmlSource);
+  const records = Array.from(xml.documentElement.children);
 
-function downloadText(
-  content: string,
-  filename: string,
-  mime: string
-): void {
-  const blob = new Blob(
-    [content],
-    { type: mime }
-  );
+  dataset.rows.forEach((row, rowIndex) => {
+    dataset.headers.forEach((header, columnIndex) => {
+      if (row[columnIndex] === dataset.originalRows[rowIndex][columnIndex]) {
+        return;
+      }
+      const record = records[rowIndex];
+      let field = Array.from(record.children).find(
+        (child) => child.tagName === header
+      );
+      if (!field) {
+        field = xml.createElement(header);
+        record.appendChild(field);
+      }
+      field.textContent = row[columnIndex];
+    });
+  });
 
+  // Serialize the root element, not the whole document: one declaration only.
+  const body = new XMLSerializer().serializeToString(xml.documentElement);
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + body;
+}
+
+function downloadBlob(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
-
   const link = document.createElement("a");
-
   link.href = url;
-  link.download = filename;
-
+  link.download = name;
   document.body.appendChild(link);
   link.click();
   link.remove();
-
-  window.setTimeout(
-    () => URL.revokeObjectURL(url),
-    1000
-  );
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// ========================================================
-// VALIDATION RULES
-// ========================================================
-
-const INTEGER_RE = /^[+-]?\d+$/;
-
-const DECIMAL_RE =
-  /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
-
-const EMAIL_RE =
-  /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-
-function validDate(value: string): boolean {
-  const text = value.trim();
-
-  const iso =
-    /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-
-  const au =
-    /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text);
-
-  if (!iso && !au) {
-    return false;
-  }
-
-  const year = Number(
-    iso ? iso[1] : au![3]
-  );
-
-  const month = Number(
-    iso ? iso[2] : au![2]
-  );
-
-  const day = Number(
-    iso ? iso[3] : au![1]
-  );
-
-  if (
-    year < 100 ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31
-  ) {
-    return false;
-  }
-
-  const date = new Date(
-    Date.UTC(year, month - 1, day)
-  );
-
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
+function downloadText(content: string, name: string, mime: string): void {
+  downloadBlob(new Blob([content], { type: mime }), name);
 }
 
-function invalidReason(
-  value: string,
-  type: FieldType
-): string | null {
-  const text = value.trim();
-
-  if (!text || type === "text") {
-    return null;
-  }
-
-  switch (type) {
-    case "integer":
-      return INTEGER_RE.test(text)
-        ? null
-        : "Expected a whole number.";
-
-    case "decimal":
-      return DECIMAL_RE.test(text)
-        ? null
-        : "Expected a numeric value.";
-
-    case "email":
-      return EMAIL_RE.test(text)
-        ? null
-        : "Expected a valid email address.";
-
-    case "date":
-      return validDate(text)
-        ? null
-        : "Expected YYYY-MM-DD or DD/MM/YYYY.";
-
-    case "boolean":
-      return /^(true|false|yes|no|1|0)$/i.test(
-        text
-      )
-        ? null
-        : "Expected true/false, yes/no or 1/0.";
-  }
-}
-
-// ========================================================
-// AUTOMATIC TYPE DETECTION
-// ========================================================
-
-function inferType(
-  header: string,
-  rows: string[][],
-  column: number
-): FieldType {
-  const name = header.toLowerCase().trim();
-
-  if (
-    /(^|[_\s-])(id|code|phone|mobile|postcode|zip)([_\s-]|$)/.test(
-      name
-    )
-  ) {
-    return "text";
-  }
-
-  if (/email|e-mail/.test(name)) {
-    return "email";
-  }
-
-  if (
-    /date|birthday|\bdob\b|timestamp/.test(
-      name
-    )
-  ) {
-    return "date";
-  }
-
-  if (
-    /^(is_|has_|can_)/.test(name) ||
-    /(^|[_\s-])(active|enabled|verified)([_\s-]|$)/.test(
-      name
-    )
-  ) {
-    return "boolean";
-  }
-
-  if (
-    /(^|[_\s-])(age|count|quantity|qty|units|year)([_\s-]|$)/.test(
-      name
-    )
-  ) {
-    return "integer";
-  }
-
-  if (
-    /(^|[_\s-])(price|amount|salary|cost|total|rate|balance|weight)([_\s-]|$)/.test(
-      name
-    )
-  ) {
-    return "decimal";
-  }
-
-  const samples: string[] = [];
-
-  for (const row of rows) {
-    if (!isMissing(row[column])) {
-      samples.push(row[column]);
-    }
-
-    if (samples.length >= 200) {
-      break;
-    }
-  }
-
-  if (samples.length < 2) {
-    return "text";
-  }
-
-  const ratio = (type: FieldType) =>
-    samples.filter(
-      value =>
-        invalidReason(value, type) === null
-    ).length / samples.length;
-
-  if (ratio("email") >= 0.75) {
-    return "email";
-  }
-
-  if (ratio("date") >= 0.75) {
-    return "date";
-  }
-
-  const hasBooleanWords = samples.some(
-    value =>
-      /^(true|false|yes|no)$/i.test(value)
-  );
-
-  if (
-    hasBooleanWords &&
-    ratio("boolean") >= 0.75
-  ) {
-    return "boolean";
-  }
-
-  if (ratio("integer") >= 0.75) {
-    return "integer";
-  }
-
-  if (ratio("decimal") >= 0.75) {
-    return "decimal";
-  }
-
-  return "text";
-}
-
-// ========================================================
-// QUALITY ANALYSIS
-// ========================================================
-
-function analyse(
-  file: DataFile | null,
-  types: FieldType[]
-): Analysis {
-  const issues: Issue[] = [];
-
-  const invalidCells =
-    new Map<string, string>();
-
-  const missingRows = new Set<number>();
-  const invalidRows = new Set<number>();
-  const duplicateRows = new Set<number>();
-
-  if (!file) {
-    return {
-      issues,
-      invalidCells,
-      missingRows,
-      invalidRows,
-      duplicateRows,
-
-      missingCount: 0,
-      invalidCount: 0,
-      extraCopies: 0,
-
-      completeness: 0,
-      validity: 0,
-      uniqueness: 0,
-      score: 0,
-    };
-  }
-
-  let missingCount = 0;
-  let invalidCount = 0;
-  let extraCopies = 0;
-
-  const groups =
-    new Map<string, number[]>();
-
-  file.rows.forEach((row, rowIndex) => {
-    const signature = JSON.stringify(row);
-
-    const matching =
-      groups.get(signature) ?? [];
-
-    matching.push(rowIndex);
-
-    groups.set(signature, matching);
-
-    row.forEach((value, columnIndex) => {
-      const column =
-        file.headers[columnIndex];
-
-      if (isMissing(value)) {
-        missingCount++;
-        missingRows.add(rowIndex);
-
-        issues.push({
-          rowNumber: rowIndex + 1,
-          column,
-          value,
-          type: "Missing",
-          explanation:
-            "This cell is empty or contains only spaces.",
-        });
-
-        return;
-      }
-
-      const reason = invalidReason(
-        value,
-        types[columnIndex]
-      );
-
-      if (reason) {
-        invalidCount++;
-        invalidRows.add(rowIndex);
-
-        invalidCells.set(
-          cellKey(rowIndex, columnIndex),
-          reason
-        );
-
-        issues.push({
-          rowNumber: rowIndex + 1,
-          column,
-          value,
-          type: "Invalid",
-          explanation: reason,
-        });
-      }
-    });
-  });
-
-  for (const matching of groups.values()) {
-    if (matching.length < 2) {
-      continue;
-    }
-
-    extraCopies += matching.length - 1;
-
-    matching.forEach(rowIndex => {
-      duplicateRows.add(rowIndex);
-
-      const other =
-        matching[0] === rowIndex
-          ? matching[1]
-          : matching[0];
-
-      issues.push({
-        rowNumber: rowIndex + 1,
-        column: "Entire row",
-        value: JSON.stringify(
-          file.rows[rowIndex]
-        ),
-        type: "Duplicate",
-        explanation:
-          `All fields match row ${other + 1}.`,
-      });
-    });
-  }
-
-  issues.sort(
-    (a, b) =>
-      a.rowNumber - b.rowNumber ||
-      a.type.localeCompare(b.type)
-  );
-
-  const totalCells =
-    file.rows.length *
-    file.headers.length;
-
-  const filled =
-    totalCells - missingCount;
-
-  const completeness = totalCells
-    ? (filled / totalCells) * 100
-    : 0;
-
-  const validity = filled
-    ? ((filled - invalidCount) / filled) * 100
-    : 0;
-
-  const uniqueness = file.rows.length
-    ? (
-        (file.rows.length - extraCopies) /
-        file.rows.length
-      ) * 100
-    : 0;
-
-  const score = Math.round(
-    completeness * 0.4 +
-    validity * 0.4 +
-    uniqueness * 0.2
-  );
-
-  return {
-    issues,
-    invalidCells,
-    missingRows,
-    invalidRows,
-    duplicateRows,
-
-    missingCount,
-    invalidCount,
-    extraCopies,
-
-    completeness,
-    validity,
-    uniqueness,
-    score,
-  };
-}
-
-// ========================================================
-// EXPORT CORRECTED DATASET
-// ========================================================
-
-function editedJsonValue(original: JsonValue | undefined, value: string): JsonValue {
-  const text = value.trim();
-  if (typeof original === "number" && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) {
-    const number = Number(text);
-    if (Number.isFinite(number)) return number;
-  }
-  if (typeof original === "boolean") {
-    if (/^(true|yes|1)$/i.test(text)) return true;
-    if (/^(false|no|0)$/i.test(text)) return false;
-  }
-  return value;
-}
-
-function exportCorrected(file: DataFile): void {
-  if (file.format === "csv") {
-    const csv = Papa.unparse(
-      [
-        file.headers,
-        ...file.rows,
-      ],
-      {
-        delimiter: file.csvDelimiter ?? ",",
-        escapeFormulae: true,
-      }
-    );
-
-    downloadText(
-      "\uFEFF" + csv,
-      `${fileStem(file.name)}_corrected.csv`,
-      "text/csv;charset=utf-8"
-    );
-
-    return;
-  }
-
-  if (file.format === "json") {
-    const records = (
-      file.jsonRecords ?? []
-    ).map((original, rowIndex) => {
-      const copy: JsonRecord = {
-        ...original,
-      };
-
-      file.headers.forEach(
-        (header, columnIndex) => {
-          if (
-            file.rows[rowIndex][columnIndex] !==
-            file.originalRows[rowIndex][columnIndex]
-          ) {
-            copy[header] = editedJsonValue(original[header], file.rows[rowIndex][columnIndex]);
-          }
+function correctedFile(dataset: Dataset): { name: string; content: string; mime: string } {
+  let content: string, mime: string;
+  if (dataset.format === "csv") {
+    content = Papa.unparse([dataset.headers, ...dataset.rows], { escapeFormulae: true });
+    mime = "text/csv;charset=utf-8";
+  } else if (dataset.format === "json") {
+    const records = (dataset.jsonRecords ?? []).map((original, ri) => {
+      const record: JsonRecord = { ...original };
+      dataset.headers.forEach((header, ci) => {
+        if (dataset.rows[ri][ci] !== dataset.originalRows[ri][ci]) {
+          // Define a normal own property even for a header named "__proto__".
+          Object.defineProperty(record, header, { value: dataset.rows[ri][ci], enumerable: true, configurable: true, writable: true });
         }
-      );
-
-      return copy;
+      });
+      return record;
     });
-
-    downloadText(
-      JSON.stringify(records, null, 2),
-      `${fileStem(file.name)}_corrected.json`,
-      "application/json;charset=utf-8"
-    );
-
-    return;
+    content = JSON.stringify(records, null, 2);
+    mime = "application/json;charset=utf-8";
+  } else {
+    content = exportXML(dataset);
+    mime = "application/xml;charset=utf-8";
   }
-
-  downloadText(
-    exportXML(file),
-    `${fileStem(file.name)}_corrected.xml`,
-    "application/xml;charset=utf-8"
-  );
+  return { name: fileStem(dataset.fileName) + "_corrected." + dataset.format, content, mime };
 }
 
-// ========================================================
-// QUALITY REPORT EXPORTS
-// ========================================================
-
-function createReport(
-  file: DataFile,
-  result: Analysis,
-  types: FieldType[],
-  inferred: FieldType[]
-) {
-  return {
-    application: "CSVGuard",
-    generatedAt: new Date().toISOString(),
-
-    fileName: file.name,
-    format: file.format,
-
-    scoringWeights: {
-      completeness: 0.4,
-      validity: 0.4,
-      uniqueness: 0.2,
-    },
-
-    summary: {
-      records: file.rows.length,
-      columns: file.headers.length,
-
-      missingCells: result.missingCount,
-      invalidCells: result.invalidCount,
-      duplicateRows: result.duplicateRows.size,
-      extraDuplicateCopies: result.extraCopies,
-
-      editedCells: file.editedCount,
-
-      qualityScore: result.score,
-      completeness: result.completeness,
-      validity: result.validity,
-      uniqueness: result.uniqueness,
-    },
-
-    validationRules: file.headers.map(
-      (column, index) => ({
-        column,
-        inferredType: inferred[index],
-        selectedType:
-          file.overrides[column] ?? "auto",
-        effectiveType: types[index],
-      })
-    ),
-
-    issues: result.issues,
-  };
+// Standard ZIP "store" compression (no external package or server required).
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
+  let crc = index;
+  for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+  return crc >>> 0;
+});
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) crc = (crc >>> 8) ^ CRC_TABLE[(crc ^ bytes[i]) & 255];
+  return (crc ^ 0xffffffff) >>> 0;
 }
-
-function exportIssuesCSV(
-  file: DataFile,
-  result: Analysis
-) {
-  const csv = Papa.unparse(
-    [
-      [
-        "Row Number",
-        "Column",
-        "Current Value",
-        "Issue Type",
-        "Explanation",
-      ],
-      ...result.issues.map(issue => [
-        String(issue.rowNumber),
-        issue.column,
-        issue.value,
-        issue.type,
-        issue.explanation,
-      ]),
-    ],
-    {
-      escapeFormulae: true,
+function makeZip(datasets: Dataset[]): Blob {
+  const encoder = new TextEncoder();
+  const parts: BlobPart[] = [];
+  const central: BlobPart[] = [];
+  const usedNames = new Set<string>();
+  let offset = 0, directorySize = 0;
+  for (const dataset of datasets) {
+    const result = correctedFile(dataset);
+    const stem = fileStem(result.name).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/^\.+/, "_") || "dataset";
+    const extension = "." + dataset.format;
+    let name = stem + extension, suffix = 2;
+    while (usedNames.has(name.toLocaleLowerCase())) name = stem + "_" + suffix++ + extension;
+    usedNames.add(name.toLocaleLowerCase());
+    const filename = encoder.encode(name);
+    const data = encoder.encode(result.content);
+    if (filename.length > 65535 || offset + data.length > MAX_EXPORT_BYTES) {
+      throw new Error("ZIP is too large for a safe mobile download. Export the files individually instead.");
     }
-  );
-
-  downloadText(
-    "\uFEFF" + csv,
-    `${fileStem(file.name)}_quality_issues.csv`,
-    "text/csv;charset=utf-8"
-  );
-}
-
-function exportMissingCSV(
-  file: DataFile,
-  result: Analysis
-) {
-  const rows = result.issues
-    .filter(issue => issue.type === "Missing")
-    .map(issue => [
-      String(issue.rowNumber),
-      issue.column,
-      ...file.rows[issue.rowNumber - 1],
-    ]);
-
-  const csv = Papa.unparse(
-    [
-      [
-        "Row Number",
-        "Missing Column",
-        ...file.headers,
-      ],
-      ...rows,
-    ],
-    {
-      escapeFormulae: true,
-    }
-  );
-
-  downloadText(
-    "\uFEFF" + csv,
-    `${fileStem(file.name)}_missing_values.csv`,
-    "text/csv;charset=utf-8"
-  );
-}
-
-// ========================================================
-// PRINTABLE PDF SUMMARY
-// ========================================================
-
-function printReport(
-  file: DataFile,
-  result: Analysis,
-  types: FieldType[]
-): void {
-  const popup = window.open(
-    "",
-    "_blank"
-  );
-
-  if (!popup) {
-    throw new Error(
-      "Please allow pop-ups to print the PDF report."
-    );
+    const crc = crc32(data);
+    const local = new Uint8Array(30);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true); // version needed
+    lv.setUint16(6, 0x0800, true); // UTF-8 filenames
+    lv.setUint16(12, 33, true); // DOS date 1980-01-01
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, filename.length, true);
+    parts.push(local, filename, data);
+    const directory = new Uint8Array(46);
+    const dv = new DataView(directory.buffer);
+    dv.setUint32(0, 0x02014b50, true);
+    dv.setUint16(4, 20, true);
+    dv.setUint16(6, 20, true);
+    dv.setUint16(8, 0x0800, true);
+    dv.setUint16(14, 33, true);
+    dv.setUint32(16, crc, true);
+    dv.setUint32(20, data.length, true);
+    dv.setUint32(24, data.length, true);
+    dv.setUint16(28, filename.length, true);
+    dv.setUint32(42, offset, true);
+    central.push(directory, filename);
+    directorySize += directory.length + filename.length;
+    offset += local.length + filename.length + data.length;
   }
-
-  const doc = popup.document;
-
-  doc.open();
-
-  doc.write(
-    '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>'
-  );
-
-  doc.close();
-
-  doc.title =
-    `CSVGuard Quality Report - ${file.name}`;
-
-  const style = doc.createElement("style");
-
-  style.textContent = `
-    @page {
-      size: A4;
-      margin: 16mm;
-    }
-
-    body {
-      font-family: Arial, sans-serif;
-      color: #0f172a;
-      font-size: 12px;
-    }
-
-    h1 {
-      font-size: 25px;
-      margin-bottom: 5px;
-    }
-
-    h2 {
-      font-size: 16px;
-      margin-top: 25px;
-    }
-
-    p {
-      line-height: 1.6;
-    }
-
-    .muted {
-      color: #64748b;
-    }
-
-    .score {
-      color: #047857;
-      font-weight: bold;
-      font-size: 34px;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 10px;
-    }
-
-    th, td {
-      border: 1px solid #cbd5e1;
-      padding: 7px;
-      text-align: left;
-      word-break: break-word;
-    }
-
-    th {
-      background: #e2e8f0;
-    }
-  `;
-
-  doc.head.appendChild(style);
-
-  const add = (
-    parent: HTMLElement,
-    tag: string,
-    value: string,
-    className?: string
-  ) => {
-    const element = doc.createElement(tag);
-
-    element.textContent = value;
-
-    if (className) {
-      element.className = className;
-    }
-
-    parent.appendChild(element);
-
-    return element;
-  };
-
-  add(
-    doc.body,
-    "h1",
-    "CSVGuard — Quality Report"
-  );
-
-  add(
-    doc.body,
-    "p",
-    `${file.name} · ${file.format.toUpperCase()} · ${new Date().toLocaleString()}`,
-    "muted"
-  );
-
-  add(
-    doc.body,
-    "p",
-    `${result.score}/100`,
-    "score"
-  );
-
-  add(
-    doc.body,
-    "h2",
-    "Dataset summary"
-  );
-
-  const summary = doc.createElement("table");
-
-  doc.body.appendChild(summary);
-
-  const metrics = [
-    ["Records", String(file.rows.length)],
-    ["Columns", String(file.headers.length)],
-    ["Missing cells", String(result.missingCount)],
-    ["Invalid cells", String(result.invalidCount)],
-    ["Duplicate rows", String(result.duplicateRows.size)],
-    ["Edited cells", String(file.editedCount)],
-    ["Completeness", `${result.completeness.toFixed(1)}%`],
-    ["Validity", `${result.validity.toFixed(1)}%`],
-    ["Uniqueness", `${result.uniqueness.toFixed(1)}%`],
-  ];
-
-  metrics.forEach(([label, value]) => {
-    const row = doc.createElement("tr");
-
-    summary.appendChild(row);
-
-    add(row, "td", label);
-    add(row, "td", value);
-  });
-
-  add(
-    doc.body,
-    "h2",
-    "Validation rules"
-  );
-
-  add(
-    doc.body,
-    "p",
-    file.headers.map(
-      (header, index) =>
-        `${header}: ${types[index]}`
-    ).join(" · ")
-  );
-
-  add(
-    doc.body,
-    "h2",
-    "Detected issues — sample"
-  );
-
-  const table = doc.createElement("table");
-
-  doc.body.appendChild(table);
-
-  const head = doc.createElement("tr");
-
-  table.appendChild(head);
-
-  [
-    "Row",
-    "Column",
-    "Issue",
-    "Explanation",
-  ].forEach(
-    heading => add(head, "th", heading)
-  );
-
-  result.issues.slice(0, 75).forEach(issue => {
-    const row = doc.createElement("tr");
-
-    table.appendChild(row);
-
-    [
-      String(issue.rowNumber),
-      issue.column,
-      issue.type,
-      issue.explanation,
-    ].forEach(
-      value => add(row, "td", value)
-    );
-  });
-
-  add(
-    doc.body,
-    "p",
-    "The PDF contains a summary and up to 75 sample issues. Download the CSV or JSON quality report for the complete issue list. Score weights: 40% completeness, 40% validity and 20% uniqueness.",
-    "muted"
-  );
-
-  popup.setTimeout(() => {
-    popup.focus();
-    popup.print();
-  }, 400);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, datasets.length, true);
+  ev.setUint16(10, datasets.length, true);
+  ev.setUint32(12, directorySize, true);
+  ev.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end], { type: "application/zip" });
 }
 
-// ========================================================
-// FREEAPPSTORE SHELL
-// ========================================================
+// ------------------- Native-style mobile workspace -------------------
+type Screen = "home" | "records" | "export" | "about";
+type RecordEditor = { rowIndex: number; draft: string[] };
+const PAGE_SIZE = 12;
+const DISPLAY = new Intl.NumberFormat("en-AU");
+const number = (v: number) => DISPLAY.format(v);
+const counted = (value: number, noun: string) => number(value) + " " + noun + (value === 1 ? "" : "s");
+
+const ROUTES: Record<Screen, string> = { home: "/", records: "/records", export: "/export", about: "/about" };
+const routeScreen = (path: string): Screen | null => {
+  if (path === "/records") return "records";
+  if (path === "/export") return "export";
+  if (path === "/about") return "about";
+  if (path === "/settings" || path === "/profile") return null;
+  return "home";
+};
 
 export default function App() {
-  const [path, setPath] = useState(
-    () => window.location.pathname
-  );
-
+  const [screen, setScreen] = useState<Screen>(() => routeScreen(window.location.pathname) ?? "home");
   useEffect(() => {
-    const onBack = () =>
-      setPath(window.location.pathname);
-
-    window.addEventListener(
-      "popstate",
-      onBack
-    );
-
-    return () =>
-      window.removeEventListener(
-        "popstate",
-        onBack
-      );
+    const syncPath = () => {
+      const next = routeScreen(window.location.pathname);
+      if (next) setScreen(next);
+    };
+    window.addEventListener("popstate", syncPath);
+    return () => window.removeEventListener("popstate", syncPath);
   }, []);
 
-  const navigate = (href: string) => {
-    window.history.pushState(
-      null,
-      "",
-      href
-    );
+  const navigateHref = useCallback((href: string) => {
+    const destination = new URL(href, window.location.origin);
+    if (window.location.href !== destination.href) window.history.pushState(null, "", destination.pathname + destination.search + destination.hash);
+    const next = routeScreen(destination.pathname);
+    if (next) setScreen(next);
+    // Notify the SDK of internally initiated screen changes as well as browser back.
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, []);
 
-    setPath(window.location.pathname);
+  const goTo = useCallback((target: Screen) => navigateHref(ROUTES[target]), [navigateHref]);
+  return <MobileWorkspace screen={screen} goTo={goTo} navigateHref={navigateHref}/>;
+}
+
+function MobileWorkspace({ screen, goTo, navigateHref }: { screen: Screen; goTo: (target: Screen) => void; navigateHref: (href: string) => void }) {
+  const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [activeId, setActiveId] = useState<number | null>(null);
+  const dataset = datasets.find(item => item.id === activeId) ?? null;
+  const nextId = useRef(1);
+  // Updates are scoped to one stable file identity, not to the filename.
+  const setDataset = (update: (previous: Dataset) => Dataset) => {
+    if (activeId === null) return;
+    setDatasets(previous => previous.map(item => item.id === activeId ? update(item) : item));
+  };
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [view, setView] = useState<TableView>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [columnFilter, setColumnFilter] = useState<number | null>(null);
+  const [page, setPage] = useState(0);
+  const [editor, setEditor] = useState<RecordEditor | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const loadingRef = useRef(false);
+
+  // Fit the workspace between the host header and native bottom tab bar.
+  const resizeFrame = useCallback(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    const bottom = window.visualViewport
+      ? window.visualViewport.height + window.visualViewport.offsetTop
+      : window.innerHeight;
+    const bottomNav = document.querySelector<HTMLElement>("[data-fas-bottom-nav]");
+    const reserved = bottomNav?.getBoundingClientRect().height ?? 0;
+    const height = Math.max(280, Math.floor(bottom - Math.max(0, el.getBoundingClientRect().top) - reserved - 3));
+    el.style.setProperty("--cg-height", Math.min(900, height) + "px");
+  }, []);
+  const attachFrame = useCallback((el: HTMLDivElement | null) => {
+    frameRef.current = el;
+    if (el) window.requestAnimationFrame(resizeFrame);
+  }, [resizeFrame]);
+  useEffect(() => {
+    resizeFrame();
+    window.addEventListener("resize", resizeFrame);
+    window.visualViewport?.addEventListener("resize", resizeFrame);
+    return () => {
+      window.removeEventListener("resize", resizeFrame);
+      window.visualViewport?.removeEventListener("resize", resizeFrame);
+    };
+  }, [resizeFrame]);
+
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+    window.requestAnimationFrame(resizeFrame);
+  }, [screen, resizeFrame]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 2600);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const stats = useMemo(() => {
+    const duplicates = new Set<number>();
+    const columnCounts = dataset?.headers.map(() => 0) ?? [];
+    let missing = 0, missingRows = 0, edited = 0, clean = 0;
+    if (!dataset) return { duplicates, columnCounts, missing, missingRows, edited, clean, quality: 0 };
+    const firstOccurrence = new Map<string, number>();
+    dataset.rows.forEach((row, ri) => {
+      let rowMissing = false;
+      row.forEach((value, ci) => {
+        if (isMissing(value)) {
+          missing++;
+          columnCounts[ci]++;
+          rowMissing = true;
+        }
+        if (value !== dataset.originalRows[ri][ci]) edited++;
+      });
+      if (rowMissing) missingRows++;
+      const key = JSON.stringify(row);
+      const first = firstOccurrence.get(key);
+      if (first === undefined) firstOccurrence.set(key, ri);
+      else { duplicates.add(first); duplicates.add(ri); }
+    });
+    dataset.rows.forEach((row, ri) => {
+      if (!row.some(isMissing) && !duplicates.has(ri)) clean++;
+    });
+    return { duplicates, columnCounts, missing, missingRows, edited, clean,
+      quality: Math.floor(clean / dataset.rows.length * 100) };
+  }, [dataset]);
+
+  const rankedColumns = useMemo(() => stats.columnCounts.map((count, col) => ({ count, col }))
+    .filter(({ count }) => count > 0)
+    .sort((a, b) => b.count - a.count), [stats.columnCounts]);
+
+  const visibleRows = useMemo(() => {
+    if (!dataset) return [];
+    const query = searchQuery.trim().toLocaleLowerCase();
+    const indices: number[] = [];
+    dataset.rows.forEach((row, ri) => {
+      if (view === "missing" && !row.some(isMissing)) return;
+      if (view === "duplicates" && !stats.duplicates.has(ri)) return;
+      if (columnFilter !== null && !isMissing(row[columnFilter])) return;
+      if (query && !row.some(cell => cell.toLocaleLowerCase().includes(query))) return;
+      indices.push(ri);
+    });
+    return indices;
+  }, [dataset, view, stats.duplicates, columnFilter, searchQuery]);
+
+  const pageCount = Math.max(1, Math.ceil(visibleRows.length / PAGE_SIZE));
+  const activePage = Math.min(page, pageCount - 1);
+  const pageRows = visibleRows.slice(activePage * PAGE_SIZE, (activePage + 1) * PAGE_SIZE);
+
+  const clearRecordView = () => {
+    setView("all"); setSearchQuery(""); setColumnFilter(null); setPage(0); setEditor(null);
+  };
+  const draftDirty = Boolean(editor && dataset && editor.draft.some((value, ci) => value !== dataset.rows[editor.rowIndex][ci]));
+  const canDiscardDraft = () => !draftDirty || window.confirm("Discard the unsaved changes to this record?");
+  const switchFile = (id: number) => {
+    if (id === activeId || !datasets.some(item => item.id === id)) return;
+    if (!canDiscardDraft()) return;
+    setActiveId(id);
+    clearRecordView();
+    setError("");
+    setNotice("");
   };
 
+  const removeFile = (id: number) => {
+    if (loadingRef.current) return;
+    const item = datasets.find(file => file.id === id);
+    if (!item) return;
+    if (!window.confirm("Remove " + item.fileName + " from this workspace? Any edits to this file will be lost unless exported. The original file is unchanged.")) return;
+    const remaining = datasets.filter(file => file.id !== id);
+    setDatasets(previous => previous.filter(file => file.id !== id));
+    if (activeId === id) {
+      setActiveId(remaining[0]?.id ?? null);
+      clearRecordView();
+    }
+    setError("");
+    setNotice("File removed");
+  };
+
+  const loadFiles = async (files: File[]) => {
+    if (!files.length || loadingRef.current) return;
+    loadingRef.current = true;
+    setError(""); setNotice(""); setLoading(true);
+    const imported: Dataset[] = [];
+    const failures: string[] = [];
+    let excess = 0;
+    try {
+      for (const file of files) {
+        if (datasets.length + imported.length >= MAX_DATASETS) { excess++; continue; }
+        const extension = file.name.split(".").pop()?.toLowerCase();
+        try {
+          if (extension !== "csv" && extension !== "json" && extension !== "xml") {
+            throw new Error("Unsupported file type.");
+          }
+          if (!file.size) throw new Error("File is empty.");
+          if (file.size > MAX_FILE_SIZE) throw new Error("File exceeds 3 MB.");
+          const text = await file.text();
+          const parsed = extension === "csv" ? parseCSV(text) : extension === "json" ? parseJSON(text) : parseXML(text);
+          imported.push({ ...parsed, id: nextId.current++, format: extension, fileName: file.name, fileSize: file.size,
+            originalRows: parsed.rows.map(row => [...row]) });
+        } catch (cause: unknown) {
+          failures.push(file.name + ": " + (cause instanceof Error ? cause.message : "Could not read file."));
+        }
+      }
+      if (imported.length) {
+        setDatasets(previous => [...previous, ...imported]);
+        // Preserve the current file and all prior edits when adding more files.
+        setActiveId(previous => previous ?? imported[0].id);
+        if (activeId === null) clearRecordView();
+        goTo("home");
+        setNotice(counted(imported.length, "file") + " imported");
+      }
+      if (excess) failures.push(counted(excess, "file") + " skipped: maximum " + MAX_DATASETS + " files per workspace.");
+      if (failures.length) setError(failures.slice(0, 5).join("\n") + (failures.length > 5 ? "\nAdditional files could not be imported." : ""));
+    } finally {
+      loadingRef.current = false;
+      setLoading(false);
+    }
+  };
+
+  const chooseFile = () => {
+    if (!loadingRef.current && datasets.length < MAX_DATASETS) fileInputRef.current?.click();
+  };
+  const handleInput = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    void loadFiles(files);
+  };
+
+  const readyForExport = () => {
+    if (!draftDirty) return true;
+    setError("Save or discard the open record before exporting.");
+    goTo("records");
+    return false;
+  };
+
+  const openRecords = (mode: TableView = "all", col: number | null = null) => {
+    setView(mode); setColumnFilter(col); setSearchQuery(""); setPage(0); goTo("records");
+  };
+  const filter = (mode: TableView) => { setView(mode); setColumnFilter(null); setPage(0); };
+  const openEditor = (ri: number) => {
+    if (dataset && canDiscardDraft()) setEditor({ rowIndex: ri, draft: [...dataset.rows[ri]] });
+  };
+  const updateDraft = (ci: number, value: string) => {
+    setEditor(previous => previous ? { ...previous, draft: previous.draft.map((v, i) => i === ci ? value : v) } : previous);
+  };
+  const saveRecord = () => {
+    if (!editor) return;
+    const { rowIndex, draft } = editor;
+    setDataset(previous => ({
+      ...previous, rows: previous.rows.map((row, ri) => ri === rowIndex ? [...draft] : row),
+    }));
+    setEditor(null);
+    setNotice("Record saved");
+  };
+  const resetEdits = () => {
+    if (!dataset || !stats.edited || !canDiscardDraft() || !window.confirm("Reset all saved edits in this file to the original values?")) return;
+    setDataset(previous => ({ ...previous, rows: previous.originalRows.map(row => [...row]) }));
+    setEditor(null); setError(""); setPage(0); setNotice("Original values restored");
+  };
+
+  const downloadMissingValues = () => {
+    if (!dataset || !stats.missing || !readyForExport()) return;
+    try {
+      const entries: string[][] = [];
+      dataset.rows.forEach((row, ri) => row.forEach((cell, ci) => {
+        if (isMissing(cell)) entries.push([String(ri + 1), dataset.headers[ci], ...row]);
+      }));
+      const csv = Papa.unparse([["Row Number", "Missing Column", ...dataset.headers], ...entries], { escapeFormulae: true });
+      downloadText("\uFEFF" + csv, fileStem(dataset.fileName) + "_missing_values.csv", "text/csv;charset=utf-8");
+      setError(""); setNotice("Report download requested");
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : "Report download failed.");
+    }
+  };
+
+  const downloadCorrected = () => {
+    if (!dataset || !readyForExport()) return;
+    try {
+      const result = correctedFile(dataset);
+      downloadText(result.content, result.name, result.mime);
+      setError(""); setNotice("File download requested");
+    } catch (cause: unknown) { setError(cause instanceof Error ? cause.message : "Download failed."); }
+  };
+
+  const downloadAll = () => {
+    if (!datasets.length || !readyForExport()) return;
+    try {
+      downloadBlob(makeZip(datasets), "CSVGuard_corrected_files.zip");
+      setError(""); setNotice("ZIP download requested");
+    } catch (cause: unknown) { setError(cause instanceof Error ? cause.message : "ZIP export failed."); }
+  };
+
+  const shownScreen = screen;
   return (
-    <Shell
-      app={fas}
-      appName="CSVGuard"
-      nav={NAV}
-      onNavigate={navigate}
-    >
-      <div className="min-h-screen bg-[#0F1726] text-slate-100">
-        {path === "/about" ? (
-          <About />
-        ) : (
-          <Workspace />
-        )}
+    <Shell app={fas} appName="CSVGuard" nav={NAV} navPlacement="bottom" onNavigate={navigateHref} statusBar={false}
+      about={<div><p>CSVGuard checks for missing values and exact duplicate rows in up to 10 CSV, flat JSON or flat XML files (3 MB each). Files are processed on your device; edited JSON fields are exported as text.</p></div>}>
+    <div className="cg-host">
+      <style>{MOBILE_STYLES}</style>
+      <div className="cg-app" ref={attachFrame}>
+        <input ref={fileInputRef} type="file" multiple accept=".csv,.json,.xml,text/csv,application/json,text/xml,application/xml" onChange={handleInput} aria-label="Choose CSV JSON or XML files" className="cg-sr-only" tabIndex={-1} />
+        <div ref={mainRef} className="cg-main" aria-busy={loading}>
+          {error && <div className="cg-error" role="alert"><Icon name="alert" size={20}/><span>{error}</span><button type="button" aria-label="Dismiss error" onClick={() => setError("")}><Icon name="close" size={17}/></button></div>}
+          {shownScreen === "home" && (
+            <>
+              {!dataset ? (
+                <div className="cg-empty">
+                  <div className="cg-import-art" aria-hidden="true">
+                    <div className="cg-art-file cg-art-file-back"><Icon name="file" size={58}/></div>
+                    <div className="cg-art-file cg-art-file-front"><Icon name="rows" size={52}/><span className="cg-art-check"><Icon name="check" size={20}/></span></div>
+                  </div>
+                  <h1>Import your files</h1>
+                  <p>Check CSV, JSON and XML files for missing values and duplicate records.</p>
+                  <button type="button" className="cg-primary" onClick={chooseFile} disabled={loading}><Icon name="folder" size={21}/>{loading ? "Reading files…" : "Choose files"}</button>
+                  <div className="cg-format-row"><span>CSV</span><span>JSON</span><span>XML</span><span className="cg-format-limit">3 MB each · up to 10 files</span></div>
+                  <div className="cg-privacy"><Icon name="shield" size={16}/> Files stay on your device</div>
+                </div>
+              ) : (
+                <div className="cg-stack">
+                  <div className="cg-heading"><h1>Overview</h1><button type="button" className="cg-text-button" disabled={loading || datasets.length >= MAX_DATASETS} onClick={chooseFile}><Icon name="plus" size={18}/> {loading ? "Importing…" : "Add files"}</button></div>
+                  <section className="cg-section">
+                    <div className="cg-files-heading"><h2>My files</h2><span>{datasets.length} / {MAX_DATASETS}</span></div>
+                    <div className="cg-card cg-file-list" aria-label="Imported files">
+                      {datasets.map(item => <div key={item.id} className={"cg-file-list-row" + (item.id === activeId ? " cg-file-active" : "")}>
+                        <button type="button" className="cg-file-select" aria-pressed={item.id === activeId} onClick={() => switchFile(item.id)}>
+                          <span className="cg-file-icon">{item.format.toUpperCase()}</span><span className="cg-file-text"><strong title={item.fileName}>{item.fileName}</strong><small>{counted(item.rows.length, "row")} · {formatSize(item.fileSize)}{item.id === activeId ? " · Active" : ""}</small></span>
+                          {item.id === activeId && <Icon name="check" size={19}/>}
+                        </button>
+                        <button type="button" className="cg-remove-file" disabled={loading} aria-label={"Remove " + item.fileName} onClick={() => removeFile(item.id)}><Icon name="close" size={18}/></button>
+                      </div>)}
+                    </div>
+                  </section>
+                  <section className="cg-health">
+                    <div className="cg-health-top">
+                      <div><p className="cg-health-label">Data health</p><h2>{stats.quality}% <span>clear</span></h2><p>{number(stats.clean)} of {number(dataset.rows.length)} rows pass both checks.</p></div>
+                      <div className="cg-ring" style={{ background: `conic-gradient(#9ceac6 ${stats.quality * 3.6}deg, rgba(255,255,255,.16) 0deg)` }} role="img" aria-label={stats.quality + "% clear rows"}><span><Icon name="shield" size={28}/></span></div>
+                    </div>
+                    <div className="cg-health-footer"><Icon name="check" size={17}/> Missing values &amp; exact duplicate checks</div>
+                  </section>
+                  <section className="cg-section">
+                    <h2>Review issues</h2>
+                    <div className="cg-metrics">
+                      <Metric label="Missing values" value={stats.missing} detail={counted(stats.missingRows, "affected row")} tone="amber" icon="alert" onClick={() => openRecords("missing")} />
+                      <Metric label="Duplicate rows" value={stats.duplicates.size} detail="Exact matches" tone="violet" icon="copy" onClick={() => openRecords("duplicates")} />
+                    </div>
+                    <button type="button" className="cg-list-action" onClick={() => openRecords("all")}><span className="cg-soft-icon"><Icon name="rows" size={20}/></span><span><strong>Browse all records</strong><small>{number(dataset.rows.length)} rows · {counted(stats.edited, "edited cell")}</small></span><Icon name="chevron" size={20}/></button>
+                  </section>
+                  <section className="cg-section">
+                    <h2>Fields needing attention</h2>
+                    {rankedColumns.length ? <div className="cg-card cg-field-list">{rankedColumns.slice(0, 5).map(({ count, col }) =>
+                      <button type="button" className="cg-field-button" key={col} onClick={() => openRecords("missing", col)}>
+                        <div><span>{dataset.headers[col]}</span><strong>{number(count)}</strong></div><div className="cg-progress"><span style={{ width: Math.min(100, count / dataset.rows.length * 100) + "%" }}/></div>
+                      </button>
+                    )}</div> : <div className="cg-card cg-clear"><Icon name="check" size={20}/> No missing values detected.</div>}
+                  </section>
+                </div>
+              )}
+            </>
+          )}
+
+          {(shownScreen === "records" || shownScreen === "export") && !dataset && (
+            <div className="cg-stack"><div className="cg-heading"><h1>{shownScreen === "records" ? "Records" : "Export"}</h1></div>
+              <div className="cg-card cg-no-results"><Icon name="file" size={34}/><h2>No file imported</h2><p>Import a dataset to use this screen.</p><button type="button" className="cg-primary" onClick={() => goTo("home")}><Icon name="folder" size={20}/> Go to import</button></div>
+            </div>
+          )}
+
+          {shownScreen === "records" && dataset && (
+            <div className="cg-stack">
+              <div className="cg-heading"><h1>Records</h1><span className="cg-heading-note">{number(dataset.rows.length)} total</span></div>
+              <DatasetPicker datasets={datasets} dataset={dataset} onSelect={switchFile}/>
+              <label className="cg-search"><Icon name="search" size={21}/><input type="search" value={searchQuery} onChange={e => {setSearchQuery(e.target.value); setPage(0);}} placeholder="Search records" aria-label="Search any field" /></label>
+              <div className="cg-segment" role="group" aria-label="Filter records">
+                <button type="button" aria-pressed={view === "all"} onClick={() => filter("all")}>All <span>{number(dataset.rows.length)}</span></button>
+                <button type="button" aria-pressed={view === "missing"} onClick={() => filter("missing")}>Missing <span>{number(stats.missingRows)}</span></button>
+                <button type="button" aria-pressed={view === "duplicates"} onClick={() => filter("duplicates")}>Duplicates <span>{number(stats.duplicates.size)}</span></button>
+              </div>
+              {columnFilter !== null && <button type="button" className="cg-chip" onClick={() => { setColumnFilter(null); setPage(0); }}><span>{dataset.headers[columnFilter]}</span><Icon name="close" size={15}/></button>}
+              <div className="cg-list-heading"><span>{number(visibleRows.length)} matching records</span><span>Tap a row to edit</span></div>
+              {pageRows.length ? (
+                <div className="cg-record-list">
+                  {pageRows.map(ri => {
+                    const row = dataset.rows[ri];
+                    const missing = row.filter(isMissing).length;
+                    const duplicate = stats.duplicates.has(ri);
+                    const first = row.findIndex(value => !isMissing(value));
+                    const second = row.findIndex((value, ci) => ci !== first && !isMissing(value));
+                    return <button type="button" key={ri} className="cg-record" onClick={() => openEditor(ri)} aria-label={"Edit row " + (ri + 1) + (missing ? ", " + missing + " missing values" : "") + (duplicate ? ", duplicate" : "")}>
+                      <span className={"cg-row-icon " + (missing ? "cg-amber" : duplicate ? "cg-violet" : "cg-green")}><Icon name={missing ? "alert" : duplicate ? "copy" : "check"} size={20}/></span>
+                      <span className="cg-row-text"><small>Row {number(ri + 1)}</small><strong>{first < 0 ? "Empty record" : row[first]}</strong>{second >= 0 && <span>{dataset.headers[second]}: {row[second]}</span>}</span>
+                      <span className="cg-row-end">{missing > 0 && <span className="cg-status cg-amber">{missing} missing</span>}{duplicate && <span className="cg-status cg-violet">Duplicate</span>}{!missing && !duplicate && <span className="cg-status cg-green">Clear</span>}<Icon name="chevron" size={18}/></span>
+                    </button>;
+                  })}
+                </div>
+              ) : (
+                <div className="cg-card cg-no-results"><Icon name="search" size={28}/><h2>No matching records</h2><p>{searchQuery ? "Try a different search." : "There are no records in this filter."}</p><button type="button" className="cg-secondary" onClick={() => { filter("all"); setSearchQuery(""); }}>Show all records</button></div>
+              )}
+              {pageCount > 1 && <div className="cg-pagination"><button type="button" className="cg-icon-button" disabled={activePage === 0} onClick={() => {setPage(activePage - 1); mainRef.current?.scrollTo({top: 0});}} aria-label="Previous page"><Icon name="back" size={21}/></button><span>Page {number(activePage + 1)} of {number(pageCount)}</span><button type="button" className="cg-icon-button" disabled={activePage === pageCount - 1} onClick={() => {setPage(activePage + 1); mainRef.current?.scrollTo({top: 0});}} aria-label="Next page"><Icon name="chevron" size={21}/></button></div>}
+            </div>
+          )}
+
+          {shownScreen === "export" && dataset && (
+            <div className="cg-stack">
+              <div className="cg-heading"><h1>Export</h1></div>
+              <DatasetPicker datasets={datasets} dataset={dataset} onSelect={switchFile}/>
+              <div className="cg-card cg-export-summary">
+                <div className="cg-summary-icon"><Icon name="download" size={27}/></div>
+                <h2>Your corrected dataset</h2>
+                <p>{counted(stats.edited, "edited cell")} · {counted(dataset.rows.length, "record")}</p>
+                {(stats.missing || stats.duplicates.size) ? <div className="cg-export-warning"><Icon name="alert" size={19}/><span>{counted(stats.missing, "missing value")} and {counted(stats.duplicates.size, "duplicate row")} remain. You can still export.</span></div> : <div className="cg-export-clear"><Icon name="check" size={19}/> No issues detected by either check.</div>}
+                <button type="button" className="cg-primary" onClick={downloadCorrected}><Icon name="download" size={21}/> Download {dataset.format.toUpperCase()}</button>
+                <p className="cg-filename">{fileStem(dataset.fileName)}_corrected.{dataset.format}</p>
+              </div>
+              {datasets.length > 1 && <div className="cg-card cg-batch-export">
+                <div><h2>Export all files</h2><p>{counted(datasets.length, "file")} in their original formats, in one ZIP archive.</p></div>
+                <button type="button" className="cg-primary" onClick={downloadAll}><Icon name="download" size={21}/> Download all as ZIP</button>
+              </div>}
+              <section className="cg-section">
+                <h2>More actions</h2>
+                <div className="cg-card cg-actions">
+                  <button type="button" className="cg-list-action" onClick={downloadMissingValues} disabled={!stats.missing}><span className="cg-soft-icon"><Icon name="file" size={20}/></span><span><strong>Missing values report</strong><small>CSV · {number(stats.missing)} missing cells</small></span><Icon name="download" size={20}/></button>
+                  <button type="button" className="cg-list-action" onClick={resetEdits} disabled={!stats.edited}><span className="cg-soft-icon"><Icon name="undo" size={20}/></span><span><strong>Reset edits</strong><small>Restore the original values</small></span><Icon name="chevron" size={20}/></button>
+                </div>
+              </section>
+              <p className="cg-privacy"><Icon name="shield" size={16}/> The original file is not modified.</p>
+            </div>
+          )}
+
+          {shownScreen === "about" && (
+            <div className="cg-stack">
+              <div className="cg-heading"><h1>About</h1></div>
+              <div className="cg-card cg-about"><span className="cg-logo cg-large-logo"><Icon name="shield" size={30}/></span><h2>CSVGuard Lite</h2><p>Import, inspect, edit and export structured datasets directly on your device.</p></div>
+              <section className="cg-card cg-about-detail"><h2>Supported files</h2><p>Comma-separated CSV, flat JSON arrays and repeating flat XML records, up to 10 files, 3 MB each. Nested JSON and complex XML are not supported.</p><h2>Quality checks</h2><p>Missing values are blank or whitespace-only cells. Duplicate detection compares every field in a row. The clear-row percentage reflects these two checks, not a complete data-quality certification.</p><h2>Privacy &amp; exports</h2><p>File processing happens in your browser. Unedited JSON values keep their original types; edited JSON fields are saved as text. CSV exports escape spreadsheet formulas for safety.</p></section>
+            </div>
+          )}
+        </div>
+
+        {notice && <div className="cg-toast" role="status"><Icon name="check" size={18}/><span>{notice}</span></div>}
+
+        {editor && dataset && shownScreen === "records" && <EditorSheet key={dataset.id + ":" + editor.rowIndex} dataset={dataset} editor={editor} updateDraft={updateDraft} close={() => setEditor(null)} save={saveRecord} />}
       </div>
+    </div>
     </Shell>
   );
 }
 
-// ========================================================
-// MAIN WORKSPACE
-// ========================================================
+function DatasetPicker({ datasets, dataset, onSelect }: { datasets: Dataset[]; dataset: Dataset; onSelect: (id: number) => void }) {
+  if (datasets.length === 1) return <FileCard dataset={dataset}/>;
+  return <label className="cg-file-picker">
+    <span className="cg-file-picker-label">Active file</span>
+    <select aria-label="Active file" value={dataset.id} onChange={event => onSelect(Number(event.target.value))}>
+      {datasets.map((item, index) => <option key={item.id} value={item.id}>{index + 1}. {item.fileName}</option>)}
+    </select>
+  </label>;
+}
 
-function Workspace() {
-  const [files, setFiles] =
-    useState<DataFile[]>([]);
+function FileCard({ dataset }: { dataset: Dataset }) {
+  return <div className="cg-file-card"><span className="cg-file-icon">{dataset.format.toUpperCase()}</span><div><strong title={dataset.fileName}>{dataset.fileName}</strong><small>{formatSize(dataset.fileSize)} · {number(dataset.rows.length)} rows · {number(dataset.headers.length)} fields</small></div><span className="cg-file-check" title="Imported"><Icon name="check" size={20}/></span></div>;
+}
 
-  const [activeId, setActiveId] =
-    useState<string | null>(null);
+function Metric({ label, value, detail, tone, icon, onClick }: { label: string; value: number; detail: string; tone: "amber" | "violet"; icon: IconName; onClick: () => void }) {
+  return <button type="button" className="cg-metric" onClick={onClick}><span className={"cg-metric-icon cg-" + tone}><Icon name={icon} size={20}/></span><span className="cg-metric-value">{number(value)}</span><strong>{label}</strong><small>{detail}</small><span className="cg-metric-arrow"><Icon name="chevron" size={17}/></span></button>;
+}
 
-  const [screen, setScreen] =
-    useState<Screen>("overview");
+function EditorSheet({ dataset, editor, updateDraft, close, save }: {
+  dataset: Dataset; editor: RecordEditor; updateDraft: (ci: number, value: string) => void; close: () => void; save: () => void;
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const changed = editor.draft.some((value, ci) => value !== dataset.rows[editor.rowIndex][ci]);
+  const missing = editor.draft.filter(isMissing).length;
+  const dismiss = () => { if (!changed || window.confirm("Discard changes to this record?")) close(); };
 
-  const [error, setError] =
-    useState("");
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.focus();
+    return () => { if (previous && document.contains(previous)) previous.focus(); };
+  }, []);
 
-  const [notice, setNotice] =
-    useState("");
-
-  const [loading, setLoading] =
-    useState(false);
-
-  const [dragging, setDragging] =
-    useState(false);
-
-  const [filter, setFilter] =
-    useState<RowFilter>("all");
-
-  const [search, setSearch] =
-    useState("");
-
-  const [page, setPage] =
-    useState(1);
-
-  const [pageSize, setPageSize] =
-    useState(50);
-
-  const [issueFilter, setIssueFilter] =
-    useState<IssueType | "All">("All");
-
-  const [issuePage, setIssuePage] =
-    useState(1);
-
-  const [focusedRow, setFocusedRow] =
-    useState<number | null>(null);
-
-  const uploadInput =
-    useRef<HTMLInputElement>(null);
-
-  const uploadLock =
-    useRef(false);
-
-  const nextId =
-    useRef(0);
-
-  const active = files.find(
-    file => file.id === activeId
-  ) ?? null;
-
-  // ====================================================
-  // AUTOMATIC AND MANUAL COLUMN TYPES
-  // ====================================================
-
-  const inferred = useMemo(
-    () =>
-      active
-        ? active.headers.map(
-            (header, index) =>
-              inferType(
-                header,
-                active.originalRows,
-                index
-              )
-          )
-        : [],
-
-    [
-      active?.headers,
-      active?.originalRows,
-    ]
-  );
-
-  const types = useMemo(
-    () =>
-      active
-        ? active.headers.map(
-            (header, index) => {
-              const selected =
-                active.overrides[header] ??
-                "auto";
-
-              return selected === "auto"
-                ? inferred[index]
-                : selected;
-            }
-          )
-        : [],
-
-    [
-      active?.headers,
-      active?.overrides,
-      inferred,
-    ]
-  );
-
-  // ====================================================
-  // FULL DATASET ANALYSIS
-  // ====================================================
-
-  const result = useMemo(
-    () => analyse(active, types),
-    [active, types]
-  );
-
-  // ====================================================
-  // FILE SWITCHING
-  // ====================================================
-
-  const selectFile = (id: string | null) => {
-    setActiveId(id);
-
-    setFilter("all");
-    setSearch("");
-    setPage(1);
-    setFocusedRow(null);
-
-    setIssueFilter("All");
-    setIssuePage(1);
-
-    setError("");
-  };
-
-  const openScreen = (next: Screen) => {
-    setScreen(next);
-    setNotice("");
-  };
-
-  // ====================================================
-  // MULTIPLE-FILE UPLOAD
-  // ====================================================
-
-  const uploadFiles = async (
-    incoming: File[]
-  ) => {
-    if (
-      uploadLock.current ||
-      !incoming.length
-    ) {
-      return;
-    }
-
-    uploadLock.current = true;
-
-    setLoading(true);
-    setError("");
-    setNotice("");
-
-    const available =
-      MAX_OPEN_FILES - files.length;
-
-    const failures: string[] = [];
-    const accepted: DataFile[] = [];
-
-    for (const candidate of incoming) {
-      if (accepted.length >= available) {
-        failures.push(`You can keep up to ${MAX_OPEN_FILES} files open. Remove some files to add more.`);
-        break;
+  return <div className="cg-sheet-layer" onClick={e => { if (e.target === e.currentTarget) dismiss(); }}>
+    <div className="cg-sheet" role="dialog" aria-modal="true" aria-labelledby="cg-editor-title" tabIndex={-1} ref={dialogRef} onKeyDown={e => {
+      if (e.key === "Escape") dismiss();
+      if (e.key === "Tab") {
+        const items = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)") ?? []);
+        if (!items.length) return;
+        const first = items[0], last = items[items.length - 1];
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       }
-
-      const extension = candidate.name
-        .split(".")
-        .pop()
-        ?.toLowerCase();
-
-      if (
-        extension !== "csv" &&
-        extension !== "json" &&
-        extension !== "xml"
-      ) {
-        failures.push(
-          `${candidate.name}: unsupported format.`
-        );
-
-        continue;
-      }
-
-      if (candidate.size === 0) {
-        failures.push(`${candidate.name}: file is empty.`);
-        continue;
-      }
-
-      if (candidate.size > MAX_FILE_SIZE) {
-        failures.push(
-          `${candidate.name}: file must be 20 MB or smaller.`
-        );
-
-        continue;
-      }
-
-      try {
-        // Allow the loading state to render.
-        await new Promise<void>(
-          resolve =>
-            window.setTimeout(
-              resolve,
-              0
-            )
-        );
-
-        const text = await candidate.text();
-
-        const parsed =
-          extension === "csv"
-            ? parseCSV(text)
-            : extension === "json"
-              ? parseJSON(text)
-              : parseXML(text);
-
-        accepted.push({
-          ...parsed,
-
-          id:
-            `dataset-${Date.now()}-${++nextId.current}`,
-
-          name: candidate.name,
-          format: extension,
-          size: candidate.size,
-
-          originalRows: parsed.rows,
-          overrides: {},
-          editedCount: 0,
-        });
-      } catch (cause: unknown) {
-        const message =
-          cause instanceof Error
-            ? cause.message
-            : "Unable to read file.";
-
-        failures.push(
-          `${candidate.name}: ${message}`
-        );
-      }
-    }
-
-    if (accepted.length) {
-      setFiles(
-        previous => [
-          ...previous,
-          ...accepted,
-        ]
-      );
-
-      selectFile(accepted[0].id);
-      setScreen("editor");
-
-      setNotice(
-        `${accepted.length} file(s) added successfully.`
-      );
-    }
-
-    setError(
-      failures.join("\n")
-    );
-
-    setLoading(false);
-    uploadLock.current = false;
-  };
-
-  const onChooseFiles = (
-    event: ChangeEvent<HTMLInputElement>
-  ) => {
-    const selected = Array.from(
-      event.currentTarget.files ?? []
-    );
-
-    event.currentTarget.value = "";
-
-    void uploadFiles(selected);
-  };
-
-  const onDrop = (
-    event: DragEvent<HTMLDivElement>
-  ) => {
-    event.preventDefault();
-    setDragging(false);
-
-    void uploadFiles(
-      Array.from(event.dataTransfer.files)
-    );
-  };
-
-  // ====================================================
-  // REMOVE FILE
-  // ====================================================
-
-  const removeFile = (id: string) => {
-    const remaining = files.filter(
-      file => file.id !== id
-    );
-
-    setFiles(remaining);
-
-    if (activeId === id) {
-      selectFile(
-        remaining[0]?.id ?? null
-      );
-    }
-
-    if (!remaining.length) {
-      setScreen("files");
-    }
-  };
-
-  // ====================================================
-  // EDIT CELL
-  // ====================================================
-
-  const updateCell = useCallback(
-    (
-      rowIndex: number,
-      columnIndex: number,
-      value: string
-    ) => {
-      setFiles(previous =>
-        previous.map(file => {
-          if (file.id !== activeId) {
-            return file;
-          }
-
-          const oldValue =
-            file.rows[rowIndex][columnIndex];
-
-          if (oldValue === value) {
-            return file;
-          }
-
-          const original =
-            file.originalRows[rowIndex][columnIndex];
-
-          const rows = [...file.rows];
-
-          rows[rowIndex] = [
-            ...rows[rowIndex],
-          ];
-
-          rows[rowIndex][columnIndex] =
-            value;
-
-          const editedCount =
-            file.editedCount +
-            Number(value !== original) -
-            Number(oldValue !== original);
-
-          return {
-            ...file,
-            rows,
-            editedCount,
-          };
-        })
-      );
-    },
-    [activeId]
-  );
-
-  const resetEdits = () => {
-    setFiles(previous =>
-      previous.map(file =>
-        file.id === activeId
-          ? {
-              ...file,
-              rows: file.originalRows,
-              editedCount: 0,
-            }
-          : file
-      )
-    );
-
-    setFocusedRow(null);
-  };
-
-  const updateRule = (
-    header: string,
-    value: TypeChoice
-  ) => {
-    setFiles(previous =>
-      previous.map(file =>
-        file.id === activeId
-          ? {
-              ...file,
-              overrides: {
-                ...file.overrides,
-                [header]: value,
-              },
-            }
-          : file
-      )
-    );
-
-    setPage(1);
-    setIssuePage(1);
-  };
-
-  // ====================================================
-  // DATASET SEARCH AND FILTER
-  // ====================================================
-
-  const visibleRows = useMemo<IndexedRow[]>(() => {
-    if (!active) {
-      return [];
-    }
-
-    const query = search
-      .trim()
-      .toLowerCase();
-
-    const matches: IndexedRow[] = [];
-
-    active.rows.forEach(
-      (row, rowIndex) => {
-        const matchesFilter =
-          filter === "all" ||
-          (
-            filter === "missing" &&
-            result.missingRows.has(rowIndex)
-          ) ||
-          (
-            filter === "invalid" &&
-            result.invalidRows.has(rowIndex)
-          ) ||
-          (
-            filter === "duplicates" &&
-            result.duplicateRows.has(rowIndex)
-          );
-
-        const matchesSearch =
-          !query ||
-          row.some(
-            cell =>
-              cell
-                .toLowerCase()
-                .includes(query)
-          );
-
-        if (
-          (matchesFilter && matchesSearch) ||
-          focusedRow === rowIndex
-        ) {
-          matches.push({
-            row,
-            rowIndex,
-          });
-        }
-      }
-    );
-
-    return matches;
-  }, [
-    active,
-    search,
-    filter,
-    result,
-    focusedRow,
-  ]);
-
-  // ====================================================
-  // EDITOR PAGINATION
-  // ====================================================
-
-  const totalPages = Math.max(
-    1,
-    Math.ceil(
-      visibleRows.length / pageSize
-    )
-  );
-
-  const currentPage = Math.min(
-    Math.max(page, 1),
-    totalPages
-  );
-
-  const start =
-    (currentPage - 1) * pageSize;
-
-  const paginatedRows = useMemo(() => {
-    const current = visibleRows.slice(
-      start,
-      start + pageSize
-    );
-
-    // Preserve the focused row during editing.
-    if (
-      focusedRow !== null &&
-      !current.some(
-        item => item.rowIndex === focusedRow
-      )
-    ) {
-      const editing = visibleRows.find(
-        item => item.rowIndex === focusedRow
-      );
-
-      if (editing) {
-        current.push(editing);
-      }
-    }
-
-    return current;
-  }, [
-    visibleRows,
-    start,
-    pageSize,
-    focusedRow,
-  ]);
-
-  // ====================================================
-  // ISSUE FILTER AND PAGINATION
-  // ====================================================
-
-  const filteredIssues = useMemo(
-    () =>
-      result.issues.filter(
-        issue =>
-          issueFilter === "All" ||
-          issue.type === issueFilter
-      ),
-    [
-      result.issues,
-      issueFilter,
-    ]
-  );
-
-  const totalIssuePages = Math.max(
-    1,
-    Math.ceil(
-      filteredIssues.length / 50
-    )
-  );
-
-  const currentIssuePage = Math.min(
-    issuePage,
-    totalIssuePages
-  );
-
-  const paginatedIssues =
-    filteredIssues.slice(
-      (currentIssuePage - 1) * 50,
-      currentIssuePage * 50
-    );
-
-  // ====================================================
-  // COLUMN QUALITY STATISTICS
-  // ====================================================
-
-  const columnIssues = useMemo(() => {
-    if (!active) {
-      return [];
-    }
-
-    const stats = active.headers.map(
-      header => ({
-        header,
-        missing: 0,
-        invalid: 0,
-      })
-    );
-
-    const indexByHeader = new Map(
-      active.headers.map(
-        (header, index) => [
-          header,
-          index,
-        ] as const
-      )
-    );
-
-    for (const issue of result.issues) {
-      const index =
-        indexByHeader.get(issue.column);
-
-      if (index === undefined) {
-        continue;
-      }
-
-      if (issue.type === "Missing") {
-        stats[index].missing++;
-      }
-
-      if (issue.type === "Invalid") {
-        stats[index].invalid++;
-      }
-    }
-
-    return stats.sort(
-      (a, b) =>
-        (
-          b.missing +
-          b.invalid
-        ) -
-        (
-          a.missing +
-          a.invalid
-        )
-    );
-  }, [
-    active,
-    result,
-  ]);
-
-  // ====================================================
-  // SHARE LINK
-  // ====================================================
-
-  const copyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(
-        PUBLIC_URL
-      );
-
-      setNotice(
-        "Public application link copied."
-      );
-    } catch {
-      setError(
-        `Unable to copy automatically. Public URL: ${PUBLIC_URL}`
-      );
-    }
-  };
-
-  // ====================================================
-  // DOWNLOAD WRAPPER
-  // ====================================================
-
-  const runDownload = (
-    action: () => void
-  ) => {
-    try {
-      action();
-      setError("");
-    } catch (cause: unknown) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Export failed."
-      );
-    }
-  };
-
-  const currentSection =
-    SIDEBAR_ITEMS.find(
-      item => item.id === screen
-    )!;
-
-  // ====================================================
-  // APPLICATION INTERFACE
-  // ====================================================
-
-  return (
-    <div className="mx-auto flex min-h-[calc(100vh-64px)] w-full max-w-[1700px] flex-col lg:flex-row">
-
-      <input
-        ref={uploadInput}
-        type="file"
-        accept=".csv,.json,.xml"
-        multiple
-        onChange={onChooseFiles}
-        aria-label="Upload datasets"
-        className="sr-only"
-      />
-
-      {/* SIDEBAR — NO DUPLICATE APP NAME */}
-
-      <aside className="hidden w-[224px] shrink-0 border-r border-[#263347] bg-[#101827] lg:flex lg:flex-col">
-
-        <div className="px-5 pb-4 pt-7">
-          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-500">
-            Workspace
-          </p>
-
-          <p className="mt-2 text-xs leading-5 text-slate-400">
-            Data quality and cleaning tools
-          </p>
-        </div>
-
-        <nav
-          aria-label="Workspace navigation"
-          className="space-y-1 px-3"
-        >
-          {SIDEBAR_ITEMS.map(item => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() =>
-                openScreen(item.id)
-              }
-              aria-current={
-                screen === item.id
-                  ? "page"
-                  : undefined
-              }
-              className={`flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm font-medium transition-colors ${
-                screen === item.id
-                  ? "bg-emerald-500/15 text-emerald-300"
-                  : "text-slate-400 hover:bg-slate-800 hover:text-white"
-              }`}
-            >
-              <Icon name={item.icon} />
-
-              <span>{item.label}</span>
-
-              {item.id === "files" && (
-                <span className="ml-auto rounded-md bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
-                  {files.length}
-                </span>
-              )}
-            </button>
-          ))}
-        </nav>
-
-        <div className="mt-auto p-4">
-          <div className="rounded-xl border border-[#29374B] bg-[#182335] p-4">
-
-            <p className="text-sm font-semibold text-white">
-              Session files
-            </p>
-
-            <p className="mt-1 text-xs text-slate-400">
-              {files.length} of {MAX_OPEN_FILES} open
-            </p>
-
-            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-700">
-
-              <div
-                className="h-full rounded-full bg-emerald-500"
-                style={{
-                  width:
-                    `${
-                      files.length /
-                      MAX_OPEN_FILES *
-                      100
-                    }%`,
-                }}
-              />
-            </div>
-
-            <p className="mt-3 text-[11px] leading-5 text-slate-500">
-              Data is processed locally in this browser session.
-            </p>
-          </div>
-        </div>
-      </aside>
-
-      {/* MAIN APP AREA */}
-
-      <div className="min-w-0 flex-1">
-
-        {/* APPLICATION TOOLBAR */}
-
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#263347] bg-[#141E2D] px-4 py-4 sm:px-6">
-
-          <div className="min-w-0">
-
-            <p className="text-lg font-bold text-white">
-              {currentSection.label}
-            </p>
-
-            <p className="mt-0.5 truncate text-xs text-slate-400">
-              {active
-                ? active.name
-                : currentSection.description}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-
-            <button
-              type="button"
-              onClick={() =>
-                void copyLink()
-              }
-              className={CSS.secondary}
-              title="Copy public application link"
-            >
-              <Icon name="share" size={16} />
-
-              <span className="hidden sm:inline">
-                Share
-              </span>
-            </button>
-
-            <button
-              type="button"
-              disabled={
-                loading ||
-                files.length >= MAX_OPEN_FILES
-              }
-              onClick={() =>
-                uploadInput.current?.click()
-              }
-              className={CSS.primary}
-            >
-              <Icon name="plus" size={16} />
-
-              {loading
-                ? "Processing..."
-                : "Add files"}
-            </button>
-          </div>
-        </header>
-
-        {/* MOBILE NAVIGATION */}
-
-        <nav
-          aria-label="Mobile workspace navigation"
-          className="flex flex-wrap gap-2 border-b border-[#263347] bg-[#101827] px-3 py-2 lg:hidden"
-        >
-          {SIDEBAR_ITEMS.map(item => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() =>
-                openScreen(item.id)
-              }
-              className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${
-                screen === item.id
-                  ? "bg-emerald-600 text-white"
-                  : "bg-slate-800 text-slate-300"
-              }`}
-            >
-              <Icon name={item.icon} size={15} />
-
-              {item.label}
-            </button>
-          ))}
-        </nav>
-
-        {/* WORKSPACE BODY */}
-
-        <main className="space-y-5 p-4 sm:p-6">
-
-          {/* FEEDBACK */}
-
-          {error && (
-            <div
-              role="alert"
-              className="whitespace-pre-wrap rounded-xl border border-rose-800 bg-rose-950/40 p-4 text-sm text-rose-200"
-            >
-              {error}
-            </div>
-          )}
-
-          {notice && !error && (
-            <div
-              role="status"
-              className="rounded-xl border border-emerald-900 bg-emerald-950/30 px-4 py-3 text-sm text-emerald-300"
-            >
-              {notice}
-            </div>
-          )}
-
-          {/* OPEN FILE TABS */}
-
-          {active && screen !== "files" && (
-            <div className="flex items-center gap-2 overflow-x-auto rounded-xl border border-[#29374B] bg-[#182335] p-2">
-
-              <span className="shrink-0 px-2 text-xs font-semibold text-slate-400">
-                Files
-              </span>
-
-              {files.map(file => (
-                <button
-                  key={file.id}
-                  type="button"
-                  onClick={() =>
-                    selectFile(file.id)
-                  }
-                  title={file.name}
-                  className={`max-w-56 shrink-0 truncate rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
-                    file.id === activeId
-                      ? "bg-emerald-600 text-white"
-                      : "bg-[#202D40] text-slate-300 hover:bg-[#2B3A50]"
-                  }`}
-                >
-                  {file.name}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* ==========================================
-              OVERVIEW
-          ========================================== */}
-
-          {screen === "overview" && (
-            <section className="space-y-5">
-
-              <SectionHeading
-                eyebrow="Workspace overview"
-                title={
-                  active
-                    ? "Dataset health"
-                    : "Start your data cleaning workspace"
-                }
-                description={
-                  active
-                    ? "Monitor quality and take action on the selected dataset."
-                    : "Open one or more files to begin analysis."
-                }
-              />
-
-              {active ? (
-                <>
-                  <Metrics
-                    file={active}
-                    result={result}
-                  />
-
-                  <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(280px,1fr)]">
-
-                    <div className={`${CSS.panel} p-5`}>
-
-                      <div className="flex items-start justify-between gap-3">
-
-                        <div>
-                          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                            Quality score
-                          </p>
-
-                          <p className="mt-2 text-4xl font-extrabold text-white">
-                            {result.score}
-                            <span className="ml-1 text-lg font-medium text-slate-500">
-                              /100
-                            </span>
-                          </p>
-                        </div>
-
-                        <span className="rounded-lg border border-emerald-800 bg-emerald-950/40 px-3 py-1.5 text-xs font-semibold text-emerald-300">
-                          Live analysis
-                        </span>
-                      </div>
-
-                      <div className="mt-6 space-y-5">
-
-                        <ProgressBar
-                          label="Completeness"
-                          value={result.completeness}
-                          weight="40%"
-                        />
-
-                        <ProgressBar
-                          label="Validity"
-                          value={result.validity}
-                          weight="40%"
-                        />
-
-                        <ProgressBar
-                          label="Uniqueness"
-                          value={result.uniqueness}
-                          weight="20%"
-                        />
-                      </div>
-                    </div>
-
-                    <div className={`${CSS.panel} p-5`}>
-
-                      <p className="text-base font-semibold text-white">
-                        Quick actions
-                      </p>
-
-                      <p className="mt-1 text-sm text-slate-400">
-                        Continue working on your data.
-                      </p>
-
-                      <div className="mt-5 grid gap-2">
-
-                        <button
-                          type="button"
-                          className={CSS.primary}
-                          onClick={() =>
-                            setScreen("editor")
-                          }
-                        >
-                          Open data editor
-                          <Icon name="arrow" size={16} />
-                        </button>
-
-                        <button
-                          type="button"
-                          className={CSS.secondary}
-                          onClick={() =>
-                            setScreen("issues")
-                          }
-                        >
-                          Review issues
-                        </button>
-
-                        <button
-                          type="button"
-                          className={CSS.secondary}
-                          onClick={() =>
-                            setScreen("reports")
-                          }
-                        >
-                          Generate reports
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className={`${CSS.panel} p-5`}>
-
-                    <SectionHeading
-                      eyebrow="Field insights"
-                      title="Columns needing attention"
-                      description="Fields with the highest number of missing or invalid cells."
-                    />
-
-                    <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-
-                      {columnIssues
-                        .filter(
-                          item =>
-                            item.missing +
-                            item.invalid > 0
-                        )
-                        .slice(0, 6)
-                        .map(item => (
-                          <div
-                            key={item.header}
-                            className={`${CSS.inner} p-4`}
-                          >
-                            <p
-                              className="truncate text-sm font-semibold text-white"
-                              title={item.header}
-                            >
-                              {item.header}
-                            </p>
-
-                            <p className="mt-2 text-xs text-slate-400">
-                              <span className="text-amber-300">
-                                {item.missing} missing
-                              </span>
-
-                              {" · "}
-
-                              <span className="text-rose-300">
-                                {item.invalid} invalid
-                              </span>
-                            </p>
-                          </div>
-                        ))}
-
-                      {!columnIssues.some(
-                        item =>
-                          item.missing +
-                          item.invalid > 0
-                      ) && (
-                        <p className="text-sm text-emerald-300">
-                          No missing or invalid cells detected.
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <EmptyWorkspace
-                  onUpload={() =>
-                    uploadInput.current?.click()
-                  }
-                />
-              )}
-            </section>
-          )}
-
-          {/* ==========================================
-              MY FILES
-          ========================================== */}
-
-          {screen === "files" && (
-            <section className="space-y-5">
-
-              <SectionHeading
-                eyebrow="File management"
-                title="My datasets"
-                description="Open multiple files and switch between them without losing edits."
-              />
-
-              <div
-                onDragOver={event => {
-                  event.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={event => {
-                  event.preventDefault();
-
-                  if (
-                    !event.currentTarget.contains(
-                      event.relatedTarget as Node | null
-                    )
-                  ) {
-                    setDragging(false);
-                  }
-                }}
-                onDrop={onDrop}
-                className={`rounded-2xl border-2 border-dashed p-8 text-center transition-colors ${
-                  dragging
-                    ? "border-emerald-400 bg-emerald-950/30"
-                    : "border-[#35445B] bg-[#182335]"
-                }`}
-              >
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-950 text-emerald-300">
-                  <Icon name="upload" size={28} />
-                </div>
-
-                <p className="mt-4 text-lg font-semibold text-white">
-                  Drag and drop your files
-                </p>
-
-                <p className="mt-2 text-sm text-slate-400">
-                  CSV, JSON and XML · Up to 20 MB per file
-                </p>
-
-                <p className="mt-1 text-xs text-slate-500">
-                  Maximum {MAX_OPEN_FILES} files open at once
-                </p>
-
-                <button
-                  type="button"
-                  disabled={
-                    loading ||
-                    files.length >= MAX_OPEN_FILES
-                  }
-                  onClick={() =>
-                    uploadInput.current?.click()
-                  }
-                  className={`${CSS.primary} mt-5`}
-                >
-                  <Icon name="plus" size={16} />
-                  Select files
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-3">
-
-                <p className="text-sm font-semibold text-white">
-                  Open datasets
-                </p>
-
-                <p className="text-xs text-slate-400">
-                  {files.length}/{MAX_OPEN_FILES} files
-                </p>
-              </div>
-
-              {files.length ? (
-                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-
-                  {files.map(file => (
-                    <div
-                      key={file.id}
-                      className={`${CSS.panel} p-5`}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-
-                        <span className="rounded-md border border-emerald-800 bg-emerald-950/40 px-2.5 py-1 text-xs font-bold text-emerald-300">
-                          {file.format.toUpperCase()}
-                        </span>
-
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={() =>
-                            removeFile(file.id)
-                          }
-                          title={`Remove ${file.name}`}
-                          aria-label={`Remove ${file.name}`}
-                          className="rounded-lg p-2 text-slate-400 hover:bg-rose-950 hover:text-rose-300 disabled:opacity-40"
-                        >
-                          <Icon name="trash" size={16} />
-                        </button>
-                      </div>
-
-                      <p className="mt-4 break-all text-sm font-bold text-white">
-                        {file.name}
-                      </p>
-
-                      <p className="mt-2 text-xs leading-5 text-slate-400">
-                        {file.rows.length.toLocaleString()} rows
-                        {" · "}
-                        {file.headers.length} columns
-                      </p>
-
-                      <p className="text-xs text-slate-500">
-                        {formatSize(file.size)}
-                        {" · "}
-                        {file.editedCount} edited cells
-                      </p>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          selectFile(file.id);
-                          setScreen("editor");
-                        }}
-                        className={`${CSS.secondary} mt-5 w-full`}
-                      >
-                        Open in editor
-                        <Icon name="arrow" size={16} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="py-4 text-center text-sm text-slate-400">
-                  No files are open.
-                </p>
-              )}
-            </section>
-          )}
-
-          {/* ==========================================
-              DATA EDITOR
-          ========================================== */}
-
-          {screen === "editor" && (
-            <section className="space-y-5">
-
-              {!active ? (
-                <EmptyWorkspace
-                  onUpload={() =>
-                    uploadInput.current?.click()
-                  }
-                />
-              ) : (
-                <>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-
-                    <SectionHeading
-                      eyebrow="Data editor"
-                      title="Clean and validate records"
-                      description="Edit cells, filter issues and navigate large datasets."
-                    />
-
-                    <div className="flex flex-wrap gap-2">
-
-                      <button
-                        type="button"
-                        disabled={!active.editedCount}
-                        onClick={resetEdits}
-                        className={CSS.secondary}
-                      >
-                        Reset edits
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          runDownload(
-                            () => exportCorrected(active)
-                          )
-                        }
-                        className={CSS.primary}
-                      >
-                        <Icon name="download" size={16} />
-                        Export data
-                      </button>
-                    </div>
-                  </div>
-
-                  <Metrics
-                    file={active}
-                    result={result}
-                    compact
-                  />
-
-                  {/* COLLAPSIBLE RULES */}
-
-                  <details className={`${CSS.panel} p-5`}>
-
-                    <summary className="cursor-pointer text-sm font-semibold text-white">
-                      Column validation rules
-                      <span className="ml-2 text-xs font-normal text-slate-400">
-                        — click to expand
-                      </span>
-                    </summary>
-
-                    <p className="mt-3 text-xs leading-5 text-slate-400">
-                      Automatically detected types can be changed manually.
-                    </p>
-
-                    <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-
-                      {active.headers.map(
-                        (header, index) => (
-                          <label
-                            key={header}
-                            className={`${CSS.inner} p-3`}
-                          >
-                            <span
-                              className="block truncate text-xs font-semibold text-white"
-                              title={header}
-                            >
-                              {header}
-                            </span>
-
-                            <select
-                              aria-label={`Data type for ${header}`}
-                              value={
-                                active.overrides[header] ??
-                                "auto"
-                              }
-                              onChange={event =>
-                                updateRule(
-                                  header,
-                                  event.target.value as TypeChoice
-                                )
-                              }
-                              className={`${CSS.input} mt-2 w-full`}
-                            >
-                              <option value="auto">
-                                Auto ({inferred[index]})
-                              </option>
-
-                              {FIELD_TYPES.map(
-                                type => (
-                                  <option
-                                    key={type}
-                                    value={type}
-                                  >
-                                    {type}
-                                  </option>
-                                )
-                              )}
-                            </select>
-                          </label>
-                        )
-                      )}
-                    </div>
-                  </details>
-
-                  {/* RECORD TABLE */}
-
-                  <div className={`${CSS.panel} overflow-hidden`}>
-
-                    <div className="space-y-4 p-5">
-
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-
-                        <div>
-                          <p className="text-base font-semibold text-white">
-                            Records
-                          </p>
-
-                          <p className="mt-1 text-xs text-slate-400">
-                            {visibleRows.length.toLocaleString()} matching records
-                          </p>
-                        </div>
-
-                        <div className="flex w-full max-w-sm items-center gap-2 rounded-lg border border-[#35445B] bg-[#101827] px-3">
-
-                          <span className="text-slate-500">
-                            <Icon name="search" size={17} />
-                          </span>
-
-                          <input
-                            type="search"
-                            value={search}
-                            onChange={event => {
-                              setSearch(event.target.value);
-                              setPage(1);
-                            }}
-                            placeholder="Search all columns"
-                            aria-label="Search dataset"
-                            className="w-full bg-transparent py-3 text-sm text-white outline-none placeholder:text-slate-500"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap gap-2">
-
-                        {(
-                          [
-                            "all",
-                            "missing",
-                            "invalid",
-                            "duplicates",
-                          ] as RowFilter[]
-                        ).map(value => (
-                          <button
-                            key={value}
-                            type="button"
-                            onClick={() => {
-                              setFilter(value);
-                              setPage(1);
-                              setFocusedRow(null);
-                            }}
-                            aria-pressed={filter === value}
-                            className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
-                              filter === value
-                                ? "border-emerald-600 bg-emerald-600 text-white"
-                                : "border-[#35445B] bg-[#202D40] text-slate-300 hover:bg-[#2B3A50]"
-                            }`}
-                          >
-                            {{ all: "All rows", missing: "Rows with missing cells", invalid: "Rows with invalid cells", duplicates: "Duplicate rows" }[value]}
-
-                            {" ("}
-
-                            {value === "all"
-                              ? active.rows.length
-                              : value === "missing"
-                                ? result.missingRows.size
-                                : value === "invalid"
-                                  ? result.invalidRows.size
-                                  : result.duplicateRows.size}
-
-                            {")"}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div
-                      className="max-h-[570px] overflow-auto border-t border-[#29374B]"
-                      role="region"
-                      aria-label="Editable data table"
-                      tabIndex={0}
-                    >
-                      <table className="w-max min-w-full border-separate border-spacing-0 text-left text-sm">
-
-                        <thead>
-                          <tr>
-                            <th className="sticky left-0 top-0 z-30 border-b border-r border-[#29374B] bg-[#202D40] px-3 py-3 text-slate-300">
-                              #
-                            </th>
-
-                            <th className="sticky top-0 z-20 border-b border-r border-[#29374B] bg-[#202D40] px-3 py-3 text-slate-300">
-                              Status
-                            </th>
-
-                            {active.headers.map(header => (
-                              <th
-                                key={header}
-                                className="sticky top-0 z-20 min-w-44 border-b border-r border-[#29374B] bg-[#202D40] px-3 py-3 font-semibold text-slate-200"
-                              >
-                                {header}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-
-                        <tbody>
-                          {paginatedRows.map(
-                            ({ row, rowIndex }) => (
-                              <EditableRow
-                                key={`${active.id}-${rowIndex}`}
-                                row={row}
-                                rowIndex={rowIndex}
-                                headers={active.headers}
-                                invalidCells={result.invalidCells}
-                                duplicate={
-                                  result.duplicateRows.has(
-                                    rowIndex
-                                  )
-                                }
-                                onEdit={updateCell}
-                                onFocus={setFocusedRow}
-                                onBlur={() =>
-                                  setFocusedRow(null)
-                                }
-                              />
-                            )
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {!visibleRows.length && (
-                      <div className="p-8 text-center text-sm text-slate-400">
-                        No matching records.
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#29374B] px-4 py-4">
-
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
-
-                        <label htmlFor="csvguard-page-size">
-                          Rows per page
-                        </label>
-
-                        <select
-                          id="csvguard-page-size"
-                          value={pageSize}
-                          onChange={event => {
-                            setPageSize(
-                              Number(event.target.value)
-                            );
-                            setPage(1);
-                            setFocusedRow(null);
-                          }}
-                          className={CSS.input}
-                        >
-                          <option value={25}>25</option>
-                          <option value={50}>50</option>
-                          <option value={100}>100</option>
-                        </select>
-
-                        <span>
-                          {visibleRows.length
-                            ? start + 1
-                            : 0}
-
-                          {"–"}
-
-                          {Math.min(
-                            start + pageSize,
-                            visibleRows.length
-                          )}
-
-                          {" of "}
-
-                          {visibleRows.length.toLocaleString()}
-                        </span>
-                      </div>
-
-                      <Pager
-                        page={currentPage}
-                        pages={totalPages}
-                        onChange={value => {
-                          setPage(value);
-                          setFocusedRow(null);
-                        }}
-                      />
-                    </div>
-                  </div>
-                </>
-              )}
-            </section>
-          )}
-
-          {/* ==========================================
-              DATA ISSUES
-          ========================================== */}
-
-          {screen === "issues" && (
-            <section className="space-y-5">
-
-              {!active ? (
-                <EmptyWorkspace
-                  onUpload={() =>
-                    uploadInput.current?.click()
-                  }
-                />
-              ) : (
-                <>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-
-                    <SectionHeading
-                      eyebrow="Data quality audit"
-                      title="Detected data issues"
-                      description="Review missing, invalid and duplicate records."
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        runDownload(
-                          () =>
-                            exportIssuesCSV(active, result)
-                        )
-                      }
-                      className={CSS.secondary}
-                    >
-                      <Icon name="download" size={16} />
-                      Export issues
-                    </button>
-                  </div>
-
-                  <Metrics
-                    file={active}
-                    result={result}
-                    compact
-                  />
-
-                  <div className={`${CSS.panel} overflow-hidden`}>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 p-5">
-
-                      <p className="text-sm font-semibold text-white">
-                        {filteredIssues.length.toLocaleString()} issues
-                      </p>
-
-                      <select
-                        aria-label="Filter issues"
-                        value={issueFilter}
-                        onChange={event => {
-                          setIssueFilter(
-                            event.target.value as
-                              | IssueType
-                              | "All"
-                          );
-                          setIssuePage(1);
-                        }}
-                        className={CSS.input}
-                      >
-                        <option value="All">
-                          All issues
-                        </option>
-
-                        <option value="Missing">
-                          Missing
-                        </option>
-
-                        <option value="Invalid">
-                          Invalid
-                        </option>
-
-                        <option value="Duplicate">
-                          Duplicate
-                        </option>
-                      </select>
-                    </div>
-
-                    <div
-                      className="max-h-[550px] overflow-auto border-t border-[#29374B]"
-                      role="region"
-                      aria-label="Data quality issues"
-                      tabIndex={0}
-                    >
-                      <table className="w-full min-w-[700px] text-left text-xs">
-
-                        <thead className="sticky top-0 bg-[#202D40]">
-                          <tr>
-                            {[
-                              "Row",
-                              "Column",
-                              "Current value",
-                              "Issue",
-                              "Explanation",
-                            ].map(label => (
-                              <th
-                                key={label}
-                                className="border-b border-[#29374B] px-4 py-3 text-slate-300"
-                              >
-                                {label}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-
-                        <tbody>
-                          {paginatedIssues.map(
-                            (issue, index) => (
-                              <tr
-                                key={`${issue.rowNumber}-${issue.column}-${issue.type}-${index}`}
-                                className="border-b border-[#29374B]/70"
-                              >
-                                <td className="px-4 py-3">
-                                  {issue.rowNumber}
-                                </td>
-
-                                <td className="px-4 py-3">
-                                  {issue.column}
-                                </td>
-
-                                <td
-                                  title={issue.value}
-                                  className="max-w-48 truncate px-4 py-3 text-slate-400"
-                                >
-                                  {issue.value || "(empty)"}
-                                </td>
-
-                                <td className="px-4 py-3">
-                                  <IssuePill type={issue.type} />
-                                </td>
-
-                                <td className="px-4 py-3 text-slate-400">
-                                  {issue.explanation}
-                                </td>
-                              </tr>
-                            )
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {!filteredIssues.length && (
-                      <p className="p-8 text-center text-sm text-emerald-300">
-                        No issues found in this category.
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#29374B] p-4">
-
-                      <span className="text-xs text-slate-400">
-                        50 issues per page
-                      </span>
-
-                      <Pager
-                        page={currentIssuePage}
-                        pages={totalIssuePages}
-                        onChange={setIssuePage}
-                      />
-                    </div>
-                  </div>
-                </>
-              )}
-            </section>
-          )}
-
-          {/* ==========================================
-              REPORTS
-          ========================================== */}
-
-          {screen === "reports" && (
-            <section className="space-y-5">
-
-              {!active ? (
-                <EmptyWorkspace
-                  onUpload={() =>
-                    uploadInput.current?.click()
-                  }
-                />
-              ) : (
-                <>
-                  <SectionHeading
-                    eyebrow="Export centre"
-                    title="Reports and downloads"
-                    description="Generate complete quality reports or export corrected data."
-                  />
-
-                  <div className={`${CSS.panel} p-5`}>
-
-                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      Overall quality score
-                    </p>
-
-                    <p className="mt-2 text-4xl font-extrabold text-white">
-                      {result.score}
-                      <span className="ml-1 text-lg text-slate-500">
-                        /100
-                      </span>
-                    </p>
-
-                    <div className="mt-5 grid gap-4 md:grid-cols-3">
-
-                      <ProgressBar
-                        label="Completeness"
-                        value={result.completeness}
-                        weight="40%"
-                      />
-
-                      <ProgressBar
-                        label="Validity"
-                        value={result.validity}
-                        weight="40%"
-                      />
-
-                      <ProgressBar
-                        label="Uniqueness"
-                        value={result.uniqueness}
-                        weight="20%"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-
-                    <ReportCard
-                      title="PDF Quality Report"
-                      description="Professional printable summary with statistics and sample issues."
-                      action="Print / Save as PDF"
-                      onClick={() =>
-                        runDownload(
-                          () =>
-                            printReport(active, result, types)
-                        )
-                      }
-                    />
-
-                    <ReportCard
-                      title="CSV Quality Report"
-                      description="Every detected issue in an Excel-compatible CSV file."
-                      action="Download CSV"
-                      onClick={() =>
-                        runDownload(
-                          () =>
-                            exportIssuesCSV(active, result)
-                        )
-                      }
-                    />
-
-                    <ReportCard
-                      title="JSON Quality Report"
-                      description="Full metrics, validation rules and issue details."
-                      action="Download JSON"
-                      onClick={() =>
-                        runDownload(() =>
-                          downloadText(
-                            JSON.stringify(
-                              createReport(
-                                active,
-                                result,
-                                types,
-                                inferred
-                              ),
-                              null,
-                              2
-                            ),
-                            `${fileStem(active.name)}_quality_report.json`,
-                            "application/json;charset=utf-8"
-                          )
-                        )
-                      }
-                    />
-
-                    <ReportCard
-                      title="Missing Values"
-                      description="CSV report listing every missing cell and its source record."
-                      action="Download missing CSV"
-                      disabled={!result.missingCount}
-                      onClick={() =>
-                        runDownload(
-                          () =>
-                            exportMissingCSV(active, result)
-                        )
-                      }
-                    />
-
-                    <ReportCard
-                      title="Corrected Dataset"
-                      description={`Export all ${active.rows.length.toLocaleString()} records in the original ${active.format.toUpperCase()} format.`}
-                      action={`Download ${active.format.toUpperCase()}`}
-                      onClick={() =>
-                        runDownload(
-                          () =>
-                            exportCorrected(active)
-                        )
-                      }
-                    />
-                  </div>
-
-                  <p className="text-xs leading-6 text-slate-400">
-                    PDF reports use your browser's Print dialog.
-                    Select Save as PDF. CSV and JSON reports
-                    include the complete issue list, whereas
-                    the printable PDF contains up to 75 sample issues.
-                  </p>
-                </>
-              )}
-            </section>
-          )}
-        </main>
+    }}>
+      <div className="cg-sheet-grip" aria-hidden="true"/>
+      <header className="cg-sheet-head"><div><h2 id="cg-editor-title">Edit row {number(editor.rowIndex + 1)}</h2><p>{missing ? counted(missing, "missing value") : "No missing values"}</p></div><button className="cg-icon-button" aria-label="Close editor" type="button" onClick={dismiss}><Icon name="close" size={22}/></button></header>
+      <div className="cg-sheet-body">
+        {dataset.headers.map((header, ci) => <label className={"cg-edit-field " + (isMissing(editor.draft[ci]) ? "cg-edit-missing" : "")} key={ci}><span>{header}{isMissing(editor.draft[ci]) && <small>Missing</small>}</span><input type="text" value={editor.draft[ci]} placeholder="Enter a value" autoComplete="off" spellCheck={false} onChange={e => updateDraft(ci, e.target.value)}/></label>)}
       </div>
+      <footer className="cg-sheet-footer"><button className="cg-primary" type="button" disabled={!changed} onClick={save}><Icon name="check" size={20}/> Save changes</button></footer>
     </div>
-  );
+  </div>;
+}
+// Small, consistent icons: no extra icon package needed.
+type IconName = "sparkle" | "shield" | "upload" | "folder" | "database" | "file" | "check" | "alert" | "copy" | "edit" | "rows" | "columns" | "search" | "undo" | "download" | "home" | "chevron" | "back" | "close" | "info" | "plus";
+
+function Icon({name, size = 18, className = ""}: {name: IconName; size?: number; className?: string}) {
+  const shapes: Record<IconName, ReactNode> = {
+    home: <><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></>,
+    chevron: <path d="m9 18 6-6-6-6"/>,
+    back: <path d="m15 18-6-6 6-6"/>,
+    close: <path d="m6 6 12 12M18 6 6 18"/>,
+    info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7h.01"/></>,
+    plus: <path d="M12 5v14M5 12h14"/>,
+    sparkle: <><path d="m12 3 1.9 5.9L20 11l-6.1 2.1L12 19l-1.9-5.9L4 11l6.1-2.1z"/><path d="m19 19 .6 1.4L21 21l-1.4.6L19 23l-.6-1.4L17 21l1.4-.6z"/></>,
+    shield: <><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></>,
+    upload: <><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></>,
+    folder: <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>,
+    database: <><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/></>,
+    file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></>,
+    check: <path d="m5 12 4 4L19 6"/>,
+    alert: <><path d="m12 3 10 18H2L12 3z"/><path d="M12 9v5M12 18h.01"/></>,
+    copy: <><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></>,
+    edit: <><path d="m16 4 4 4-12 12H4v-4zM14 6l4 4"/></>,
+    rows: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18"/></>,
+    columns: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></>,
+    search: <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></>,
+    undo: <><path d="M3 7v5h5"/><path d="M3 12a9 9 0 1 1 2.5 6.5"/></>,
+    download: <><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></>,
+  };
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">{shapes[name]}</svg>;
 }
 
-// ========================================================
-// REUSABLE UI
-// ========================================================
 
-function SectionHeading({
-  eyebrow,
-  title,
-  description,
-}: {
-  eyebrow: string;
-  title: string;
-  description: string;
-}) {
-  return (
-    <div>
-      <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-400">
-        {eyebrow}
-      </p>
-
-      <h2 className="mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">
-        {title}
-      </h2>
-
-      <p className="mt-1 text-sm leading-6 text-slate-400">
-        {description}
-      </p>
-    </div>
-  );
+// Scoped to the app, so these styles do not affect the FreeAppStore shell.
+const MOBILE_STYLES = `
+.cg-host{width:100%;min-width:0;padding:0 0 8px;box-sizing:border-box}
+.cg-app{
+  --cg-bg:#f4f6f5;--cg-card:#fff;--cg-ink:#152b27;--cg-sub:#657671;--cg-line:#e4eae7;
+  --cg-accent:#166b51;--cg-accent-ink:#fff;--cg-soft:#e7f3ed;--cg-missing:#916018;--cg-amber:#fff3d7;
+  --cg-violet:#eee9ff;--cg-violet-ink:#5d46a4;--cg-good:#e3f3e9;--cg-good-ink:#24704e;
+  display:flex;flex-direction:column;position:relative;isolation:isolate;max-width:520px;width:100%;
+  height:var(--cg-height,calc(100dvh - 76px));min-height:300px;overflow:hidden;box-sizing:border-box;
+  margin:0 auto;background:var(--cg-bg);color:var(--cg-ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  font-size:15px;line-height:1.4;border:1px solid var(--cg-line);border-radius:26px;box-shadow:0 20px 65px #142c2514;
+  font-variant-numeric:tabular-nums
 }
-
-function EmptyWorkspace({
-  onUpload,
-}: {
-  onUpload: () => void;
-}) {
-  return (
-    <div className={`${CSS.panel} mx-auto max-w-2xl px-6 py-14 text-center`}>
-
-      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-950 text-emerald-300">
-        <Icon name="files" size={30} />
-      </div>
-
-      <h2 className="mt-5 text-xl font-bold text-white">
-        Your workspace is ready
-      </h2>
-
-      <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-400">
-        Upload CSV, JSON or XML files to begin
-        analysing data. You can work with
-        multiple datasets independently.
-      </p>
-
-      <button
-        type="button"
-        onClick={onUpload}
-        className={`${CSS.primary} mt-6`}
-      >
-        <Icon name="plus" size={16} />
-        Add your first file
-      </button>
-    </div>
-  );
+.dark .cg-app{
+  --cg-bg:#101e1a;--cg-card:#192c26;--cg-ink:#eff9f3;--cg-sub:#a8beb4;--cg-line:#2d433b;
+  --cg-accent:#88dfb4;--cg-accent-ink:#12362a;--cg-soft:#254b3b;--cg-missing:#ffda90;--cg-amber:#483b22;
+  --cg-violet:#382e56;--cg-violet-ink:#cfc3ff;--cg-good:#204435;--cg-good-ink:#a7ecc7
 }
+.cg-app *, .cg-app *::before,.cg-app *::after{box-sizing:border-box}
+.cg-app button,.cg-app input,.cg-app select{font:inherit}
+.cg-app button{cursor:pointer;border:0;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.cg-app button:disabled{cursor:default;opacity:.43}
+.cg-app button:focus-visible,.cg-app input:focus-visible,.cg-app select:focus-visible{outline:3px solid #61b696;outline-offset:2px}
+.cg-app h1,.cg-app h2,.cg-app h3,.cg-app p{margin:0}
+.cg-app svg{flex-shrink:0}
+.cg-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.cg-logo{display:inline-grid;place-items:center;width:37px;height:37px;background:#155c46;color:#b4efd0;border-radius:12px;box-shadow:inset 0 1px 0 #ffffff26}
+.cg-icon-button{display:grid;place-items:center;width:44px;height:44px;border-radius:15px;background:var(--cg-bg);color:var(--cg-ink);flex-shrink:0}
+.cg-icon-button:active{background:var(--cg-soft)}
+.cg-main{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;padding:20px 18px 24px}
+.cg-stack{display:flex;flex-direction:column;gap:17px;min-width:0}
+.cg-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.cg-heading h1,.cg-empty h1{font-size:30px;line-height:1.15;letter-spacing:-1.25px;font-weight:800;color:var(--cg-ink)}
+.cg-heading-note{color:var(--cg-sub);font-size:13px;font-weight:650}
+.cg-text-button{display:flex;align-items:center;gap:5px;background:var(--cg-soft);color:var(--cg-accent);padding:11px 13px;border-radius:14px;font-weight:750;min-height:44px;white-space:nowrap}
+.cg-primary,.cg-secondary{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;min-height:54px;padding:12px 16px;font-weight:750!important;line-height:1.2;border-radius:16px}
+.cg-primary{background:var(--cg-accent);color:var(--cg-accent-ink);box-shadow:0 5px 13px #146b5124}
+.cg-primary:active{filter:brightness(.9);transform:scale(.99)}
+.cg-secondary{background:var(--cg-card);color:var(--cg-ink);box-shadow:inset 0 0 0 1px var(--cg-line)}
+.cg-secondary:active,.cg-list-action:active,.cg-record:active{background:var(--cg-soft)}
+.cg-empty{display:flex;flex-direction:column;align-items:stretch;text-align:center;gap:12px;max-width:350px;margin:clamp(12px,6vh,54px) auto 0}
+.cg-empty h1{margin-top:7px}
+.cg-empty>p{color:var(--cg-sub);font-size:15px;line-height:1.6;margin:0 auto 12px;max-width:300px}
+.cg-import-art{height:148px;width:172px;position:relative;margin:0 auto 5px}
+.cg-art-file{position:absolute;display:grid;place-items:center;width:92px;height:116px;border-radius:19px}
+.cg-art-file-back{top:14px;left:16px;transform:rotate(-13deg);background:#d5e7dd;color:#538a72;box-shadow:0 9px 16px #1e674921}
+.cg-art-file-front{top:11px;right:14px;transform:rotate(10deg);background:#176b51;color:#dcf9e8;border:1px solid #308b6b;box-shadow:0 15px 28px #194d3750}
+.cg-art-check{position:absolute;right:-8px;bottom:9px;display:grid;place-items:center;width:35px;height:35px;border-radius:50%;background:#c1f1d3;color:#155c46;box-shadow:0 4px 13px #1b3c3b22;border:3px solid #f5f8f6}
+.cg-format-row{display:flex;justify-content:center;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 0 0;color:var(--cg-sub);font-size:12px}
+.cg-format-row>span:not(.cg-format-limit){background:var(--cg-card);border:1px solid var(--cg-line);padding:4px 8px;border-radius:6px;font-weight:700;letter-spacing:.15px}
+.cg-format-limit{margin-left:3px}
+.cg-privacy{display:flex;gap:7px;align-items:center;justify-content:center;color:var(--cg-sub);font-size:12px;line-height:1.5;text-align:center}
+.cg-empty .cg-privacy{margin-top:14px}
+.cg-card,.cg-file-card,.cg-metric,.cg-record-list,.cg-list-action{background:var(--cg-card);border:1px solid var(--cg-line);border-radius:18px;color:var(--cg-ink)}
+.cg-file-card{display:flex;align-items:center;gap:12px;min-width:0;padding:13px 14px}
+.cg-file-icon{width:46px;height:49px;border-radius:12px;background:var(--cg-soft);color:var(--cg-accent);font-size:12px;font-weight:800;display:grid;place-items:center;flex:none}
+.cg-file-card>div{flex:1;min-width:0}
+.cg-file-card strong,.cg-file-card small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cg-file-card strong{font-size:14px;font-weight:750;letter-spacing:-.2px}
+.cg-file-card small{color:var(--cg-sub);font-size:12px;margin-top:4px}
+.cg-file-check{color:var(--cg-good-ink);flex:none}
+.cg-health{background:#174e3c;color:#fff;overflow:hidden;border-radius:22px;box-shadow:0 8px 17px #174e3c20}
+.cg-health-top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:21px}
+.cg-health-label{font-size:13px;font-weight:650;color:#cde8d9}
+.cg-health h2{font-size:44px;font-weight:750;letter-spacing:-2px;margin:4px 0 3px;white-space:nowrap;line-height:1.15}
+.cg-health h2 span{font-size:23px;font-weight:550;letter-spacing:-.6px;color:#d2eee0}
+.cg-health-top p:last-child{font-size:12px;color:#cfebdc;line-height:1.45}
+.cg-health-footer{display:flex;align-items:center;gap:7px;padding:11px 18px;background:#ffffff0b;color:#ddf6e8;font-size:11px;border-top:1px solid #ffffff18}
+.cg-ring{display:grid;place-items:center;width:84px;height:84px;border-radius:50%;flex:none}
+.cg-ring span{display:grid;place-items:center;width:68px;height:68px;background:#174e3c;color:#b3f1ce;border-radius:50%}
+.cg-section{display:flex;flex-direction:column;gap:10px}
+.cg-section h2{font-size:17px;line-height:1.4;font-weight:750;letter-spacing:-.35px}
+.cg-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.cg-metric{position:relative;display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:14px;min-width:0;min-height:142px}
+.cg-metric:active{box-shadow:inset 0 0 0 2px var(--cg-accent)}
+.cg-metric-icon,.cg-soft-icon,.cg-row-icon{display:grid;place-items:center;flex:none;width:35px;height:35px;border-radius:12px}
+.cg-amber{background:var(--cg-amber);color:var(--cg-missing)}
+.cg-violet{background:var(--cg-violet);color:var(--cg-violet-ink)}
+.cg-green{background:var(--cg-good);color:var(--cg-good-ink)}
+.cg-soft-icon{background:var(--cg-soft);color:var(--cg-accent)}
+.cg-metric-value{font-size:30px;font-weight:800;line-height:1.16;margin:8px 0 3px;letter-spacing:-1px;max-width:100%;overflow-wrap:anywhere}
+.cg-metric strong{font-size:13px;font-weight:750;line-height:1.3}
+.cg-metric small{font-size:11px;color:var(--cg-sub);margin-top:3px;line-height:1.3}
+.cg-metric-arrow{position:absolute;top:21px;right:13px;color:var(--cg-sub);display:grid}
+.cg-list-action{display:flex;width:100%;align-items:center;text-align:left;padding:13px;gap:12px;min-height:66px}
+.cg-list-action>span:nth-child(2){flex:1;min-width:0}
+.cg-list-action strong,.cg-list-action small{display:block}
+.cg-list-action strong{font-size:14px;font-weight:750}
+.cg-list-action small{color:var(--cg-sub);font-size:12px;margin-top:3px}
+.cg-list-action>svg:last-child{color:var(--cg-sub)}
+.cg-field-list{padding:0 13px}
+.cg-field-button{display:block;width:100%;text-align:left;padding:13px 2px;background:transparent;color:var(--cg-ink)}
+.cg-field-button+.cg-field-button{border-top:1px solid var(--cg-line)}
+.cg-field-button>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:15px;font-size:13px;font-weight:600;margin-bottom:8px}
+.cg-field-button>div:first-child span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cg-field-button strong{color:var(--cg-missing);font-size:13px}
+.cg-progress{height:5px;border-radius:8px;background:var(--cg-line);overflow:hidden}
+.cg-progress span{display:block;height:100%;background:#dfa84e;border-radius:9px}
+.cg-clear{padding:15px;display:flex;align-items:center;gap:10px;color:var(--cg-good-ink);font-size:13px}
+.cg-search{display:flex;align-items:center;gap:10px;padding:0 13px;border:1px solid var(--cg-line);border-radius:14px;background:var(--cg-card);min-height:48px;color:var(--cg-sub)}
+.cg-search input{flex:1;min-width:0;width:100%;background:transparent;border:0;outline:0!important;color:var(--cg-ink);padding:12px 0;font-size:16px}
+.cg-search:focus-within{box-shadow:0 0 0 2px #61b696}
+.cg-search input::placeholder{color:var(--cg-sub)}
+.cg-segment{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;border-radius:14px;background:var(--cg-line);padding:4px}
+.cg-segment button{min-width:0;padding:9px 3px;min-height:44px;border-radius:11px;background:transparent;color:var(--cg-sub);font-size:12px;font-weight:700;line-height:1.25}
+.cg-segment button span{display:block;font-size:11px;margin-top:3px}
+.cg-segment button[aria-pressed=true]{background:var(--cg-card);color:var(--cg-accent);box-shadow:0 1px 4px #17282412}
+.cg-chip{display:flex;align-items:center;align-self:flex-start;min-height:40px;max-width:100%;padding:8px 12px;gap:8px;background:var(--cg-amber);color:var(--cg-missing);border-radius:12px;font-weight:650;font-size:13px!important}
+.cg-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cg-list-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px;color:var(--cg-sub);font-size:12px;font-weight:600}
+.cg-record-list{overflow:hidden}
+.cg-record{display:flex;align-items:center;width:100%;text-align:left;background:var(--cg-card);padding:13px 12px;gap:10px;min-height:80px;color:var(--cg-ink)}
+.cg-record+.cg-record{border-top:1px solid var(--cg-line)}
+.cg-row-icon{width:38px;height:38px}
+.cg-row-text{flex:1;min-width:0}
+.cg-row-text>*{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cg-row-text small{font-size:11px;font-weight:600;color:var(--cg-sub)}
+.cg-row-text strong{font-size:15px;font-weight:750;line-height:1.3;margin:3px 0}
+.cg-row-text>span{font-size:11px;color:var(--cg-sub)}
+.cg-row-end{display:flex;flex-direction:column;align-items:flex-end;gap:4px;color:var(--cg-sub);flex:none}
+.cg-status{padding:4px 6px;border-radius:7px;font-size:10px;line-height:1.25;font-weight:750;white-space:nowrap}
+.cg-row-end>svg{margin-top:0}
+.cg-pagination{display:flex;align-items:center;justify-content:space-between;padding:3px 4px;color:var(--cg-sub);font-size:13px;font-weight:650}
+.cg-pagination .cg-icon-button{background:var(--cg-card);border:1px solid var(--cg-line)}
+.cg-no-results{padding:24px 16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;color:var(--cg-sub)}
+.cg-no-results h2{font-size:18px;color:var(--cg-ink)}
+.cg-no-results p{font-size:13px}
+.cg-no-results .cg-secondary{margin-top:6px}
+.cg-export-summary{padding:22px 16px 16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px}
+.cg-summary-icon{display:grid;place-items:center;width:59px;height:59px;border-radius:20px;background:var(--cg-soft);color:var(--cg-accent);margin-bottom:2px}
+.cg-export-summary h2,.cg-about h2{font-size:20px;font-weight:800;letter-spacing:-.5px}
+.cg-export-summary p,.cg-about p{font-size:13px;color:var(--cg-sub);line-height:1.5}
+.cg-export-warning,.cg-export-clear{width:100%;display:flex;align-items:flex-start;gap:9px;border-radius:12px;text-align:left;padding:12px;font-size:12px;line-height:1.45;margin:6px 0}
+.cg-export-warning{background:var(--cg-amber);color:var(--cg-missing)}
+.cg-export-clear{background:var(--cg-good);color:var(--cg-good-ink)}
+.cg-filename{overflow-wrap:anywhere;word-break:break-word;max-width:100%;font-size:11px!important}
+.cg-actions{overflow:hidden}
+.cg-actions .cg-list-action{border:0;border-radius:0}
+.cg-actions .cg-list-action+.cg-list-action{border-top:1px solid var(--cg-line)}
+.cg-about{display:flex;flex-direction:column;align-items:center;text-align:center;padding:23px;gap:12px}
+.cg-large-logo{width:55px;height:55px;border-radius:18px}
+.cg-about-detail{padding:18px}
+.cg-about-detail h2{font-size:16px;font-weight:750;margin:0 0 7px}
+.cg-about-detail p{font-size:14px;line-height:1.6;color:var(--cg-sub);margin:0 0 18px}
+.cg-about-detail p:last-child{margin-bottom:0}
+.cg-error{display:flex;align-items:flex-start;gap:8px;border-radius:14px;background:#fff0e9;color:#913b26;padding:13px;font-size:13px;margin-bottom:14px;line-height:1.45}
+.cg-error>span{flex:1;overflow-wrap:anywhere;white-space:pre-line}
+.cg-error button{display:grid;place-items:center;background:transparent;color:inherit;padding:0;min-width:28px;min-height:28px}
+.dark .cg-error{background:#432b24;color:#ffc5ae}
+.cg-toast{position:absolute;z-index:5;bottom:17px;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center;justify-content:center;background:#183e31;color:#fff;padding:12px 15px;max-width:calc(100% - 28px);width:max-content;font-weight:650;font-size:13px;border-radius:14px;box-shadow:0 6px 14px #14291d25}
+.cg-sheet-layer{position:absolute;inset:0;z-index:9;background:#12231fc2;display:flex;align-items:flex-end;justify-content:center}
+.cg-sheet{display:flex;flex-direction:column;background:var(--cg-card);color:var(--cg-ink);width:100%;max-height:94%;min-height:min(78%,330px);border-radius:25px 25px 0 0;outline:none;overflow:hidden;box-shadow:0 -18px 60px #0b1c1a33}
+.cg-sheet-grip{height:4px;width:39px;border-radius:4px;background:var(--cg-line);margin:10px auto 3px;flex:none}
+.cg-sheet-head{padding:10px 17px 13px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex:none;border-bottom:1px solid var(--cg-line)}
+.cg-sheet-head h2{font-size:22px;font-weight:800;letter-spacing:-.6px}
+.cg-sheet-head p{color:var(--cg-sub);font-size:13px;margin-top:3px}
+.cg-sheet-body{padding:16px 17px;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:16px}
+.cg-edit-field{display:block}
+.cg-edit-field>span{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;line-height:1.3;color:var(--cg-ink);font-size:13px;font-weight:700;margin-bottom:7px;overflow-wrap:anywhere}
+.cg-edit-field small{font-size:11px;font-weight:750;color:var(--cg-missing)}
+.cg-edit-field input{display:block;width:100%;min-width:0;font-size:16px;line-height:1.4;padding:13px 12px;min-height:47px;background:var(--cg-bg);border-radius:12px;border:1px solid var(--cg-line);color:var(--cg-ink)}
+.cg-edit-missing input{background:var(--cg-amber);border-color:#d9ad64;color:var(--cg-ink)}
+.cg-edit-field input::placeholder{color:var(--cg-sub)}
+.cg-sheet-footer{padding:13px 17px max(16px,env(safe-area-inset-bottom,0px));background:var(--cg-card);border-top:1px solid var(--cg-line);flex:none}
+ 
+.cg-files-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.cg-files-heading>span{font-size:12px;font-weight:650;color:var(--cg-sub)}
+.cg-file-list{max-height:246px;overflow:auto;overscroll-behavior:contain}
+.cg-file-list-row{display:flex;align-items:center;gap:3px;min-width:0;padding:3px 6px 3px 5px}
+.cg-file-list-row+.cg-file-list-row{border-top:1px solid var(--cg-line)}
+.cg-file-list-row.cg-file-active{background:var(--cg-soft)}
+.cg-file-select{display:flex;align-items:center;gap:10px;min-width:0;flex:1;text-align:left;color:var(--cg-ink);background:transparent;padding:9px 7px;min-height:66px}
+.cg-file-select .cg-file-icon{width:42px;height:43px}
+.cg-file-select>svg{color:var(--cg-accent)}
+.cg-file-text{flex:1;min-width:0}
+.cg-file-text strong,.cg-file-text small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cg-file-text strong{font-size:13px;font-weight:750}.cg-file-text small{color:var(--cg-sub);font-size:11px;margin-top:4px}
+.cg-remove-file{display:grid;place-items:center;background:transparent;color:var(--cg-sub);width:44px;height:44px;flex:none;border-radius:12px}
+.cg-remove-file:active,.cg-file-select:active{background:var(--cg-line)}
+.cg-file-picker{display:flex;flex-direction:column;gap:5px;border:1px solid var(--cg-line);background:var(--cg-card);border-radius:16px;padding:9px 12px;min-width:0}
+.cg-file-picker-label{color:var(--cg-sub);font-size:11px;font-weight:700}
+.cg-file-picker select{display:block;width:100%;min-width:0;max-width:100%;min-height:40px;background:var(--cg-bg);color:var(--cg-ink);border:1px solid var(--cg-line);border-radius:9px;padding:6px 9px;font-size:16px;text-overflow:ellipsis}
+.cg-batch-export{display:flex;flex-direction:column;gap:12px;padding:16px}
+.cg-batch-export h2{font-weight:750;font-size:17px;letter-spacing:-.3px}.cg-batch-export p{color:var(--cg-sub);font-size:13px;margin-top:3px}
 
-function Metrics({
-  file,
-  result,
-  compact = false,
-}: {
-  file: DataFile;
-  result: Analysis;
-  compact?: boolean;
-}) {
-  const metrics = [
-    {
-      label: "Records",
-      value: file.rows.length,
-      color: "text-white",
-    },
-    {
-      label: "Columns",
-      value: file.headers.length,
-      color: "text-slate-200",
-    },
-    {
-      label: "Missing cells",
-      value: result.missingCount,
-      color: "text-amber-300",
-    },
-    {
-      label: "Invalid cells",
-      value: result.invalidCount,
-      color: "text-rose-300",
-    },
-    {
-      label: "Duplicate rows",
-      value: result.duplicateRows.size,
-      color: "text-violet-300",
-    },
-    {
-      label: "Edited cells",
-      value: file.editedCount,
-      color: "text-emerald-300",
-    },
-  ];
-
-  return (
-    <div className={`grid grid-cols-2 gap-3 sm:grid-cols-3 ${
-      compact
-        ? "xl:grid-cols-6"
-        : "xl:grid-cols-3"
-    }`}>
-      {metrics.map(metric => (
-        <div
-          key={metric.label}
-          className={`${CSS.panel} p-4`}
-        >
-          <p className="text-xs font-medium text-slate-400">
-            {metric.label}
-          </p>
-
-          <p className={`mt-2 text-2xl font-bold ${metric.color}`}>
-            {metric.value.toLocaleString()}
-          </p>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function ProgressBar({
-  label,
-  value,
-  weight,
-}: {
-  label: string;
-  value: number;
-  weight: string;
-}) {
-  return (
-    <div>
-      <div className="flex justify-between gap-3 text-xs">
-
-        <span className="font-semibold text-slate-300">
-          {label}
-          <span className="ml-1 font-normal text-slate-500">
-            ({weight})
-          </span>
-        </span>
-
-        <span className="font-bold text-white">
-          {value.toFixed(1)}%
-        </span>
-      </div>
-
-      <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-700">
-
-        <div
-          className="h-full rounded-full bg-emerald-500"
-          style={{
-            width:
-              `${Math.min(
-                100,
-                Math.max(0, value)
-              )}%`,
-          }}
-        />
-      </div>
-    </div>
-  );
-}
-
-function IssuePill({
-  type,
-}: {
-  type: IssueType;
-}) {
-  const style =
-    type === "Missing"
-      ? "bg-amber-950/60 text-amber-300"
-      : type === "Invalid"
-        ? "bg-rose-950/60 text-rose-300"
-        : "bg-violet-950/60 text-violet-300";
-
-  return (
-    <span className={`inline-flex rounded-md px-2 py-1 text-[11px] font-semibold ${style}`}>
-      {type}
-    </span>
-  );
-}
-
-function ReportCard({
-  title,
-  description,
-  action,
-  onClick,
-  disabled = false,
-}: {
-  title: string;
-  description: string;
-  action: string;
-  onClick: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div className={`${CSS.panel} flex flex-col p-5`}>
-
-      <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-950 text-emerald-300">
-        <Icon name="reports" size={21} />
-      </div>
-
-      <p className="font-semibold text-white">
-        {title}
-      </p>
-
-      <p className="mt-2 flex-1 text-sm leading-6 text-slate-400">
-        {description}
-      </p>
-
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={onClick}
-        className={`${CSS.secondary} mt-5`}
-      >
-        <Icon name="download" size={16} />
-        {action}
-      </button>
-    </div>
-  );
-}
-
-function Pager({
-  page,
-  pages,
-  onChange,
-}: {
-  page: number;
-  pages: number;
-  onChange: (page: number) => void;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-1">
-
-      <button
-        type="button"
-        disabled={page === 1}
-        onClick={() => onChange(1)}
-        className={CSS.secondary}
-        aria-label="First page"
-      >
-        «
-      </button>
-
-      <button
-        type="button"
-        disabled={page === 1}
-        onClick={() =>
-          onChange(page - 1)
-        }
-        className={CSS.secondary}
-        aria-label="Previous page"
-      >
-        ‹
-      </button>
-
-      <span className="whitespace-nowrap px-3 text-xs font-bold text-emerald-300">
-        {page} / {pages}
-      </span>
-
-      <button
-        type="button"
-        disabled={page >= pages}
-        onClick={() =>
-          onChange(page + 1)
-        }
-        className={CSS.secondary}
-        aria-label="Next page"
-      >
-        ›
-      </button>
-
-      <button
-        type="button"
-        disabled={page >= pages}
-        onClick={() => onChange(pages)}
-        className={CSS.secondary}
-        aria-label="Last page"
-      >
-        »
-      </button>
-    </div>
-  );
-}
-
-// ========================================================
-// EDITABLE CELL — LOCAL DRAFT FOR PERFORMANCE
-// ========================================================
-
-function EditableCell({
-  value,
-  reason,
-  empty,
-  label,
-  onCommit,
-}: {
-  value: string;
-  reason?: string;
-  empty: boolean;
-  label: string;
-  onCommit: (value: string) => void;
-}) {
-  const [draft, setDraft] =
-    useState(isMissing(value) ? "" : value);
-
-  useEffect(
-    () => setDraft(isMissing(value) ? "" : value),
-    [value]
-  );
-
-  return (
-    <div>
-      <input
-        type="text"
-        value={draft}
-        aria-label={label}
-        aria-invalid={Boolean(reason)}
-        title={reason ?? ""}
-        placeholder={
-          empty
-            ? "Missing value"
-            : ""
-        }
-        onChange={event =>
-          setDraft(event.target.value)
-        }
-        onBlur={() => {
-          const committed = isMissing(draft) ? "" : draft;
-          setDraft(committed);
-          if (committed !== (isMissing(value) ? "" : value)) {
-            onCommit(committed);
-          }
-        }}
-        onKeyDown={event => {
-          if (event.key === "Enter") {
-            event.currentTarget.blur();
-          }
-        }}
-        className={`w-full min-w-40 rounded-lg bg-transparent px-3 py-2 text-sm outline-none focus:bg-[#101827] focus:ring-2 focus:ring-emerald-500 ${
-          reason
-            ? "text-rose-300"
-            : "text-slate-100 placeholder:text-amber-400"
-        }`}
-      />
-
-      {reason && (
-        <p className="max-w-56 px-3 pb-2 text-xs leading-5 text-rose-300">
-          {reason}
-        </p>
-      )}
-    </div>
-  );
-}
-
-// ========================================================
-// EDITABLE ROW
-// ========================================================
-
-type EditableRowProps = {
-  row: string[];
-  rowIndex: number;
-  headers: string[];
-  invalidCells: Map<string, string>;
-  duplicate: boolean;
-
-  onEdit: (
-    row: number,
-    column: number,
-    value: string
-  ) => void;
-
-  onFocus: (row: number) => void;
-  onBlur: () => void;
-};
-
-const EditableRow = memo(
-  function EditableRow({
-    row,
-    rowIndex,
-    headers,
-    invalidCells,
-    duplicate,
-    onEdit,
-    onFocus,
-    onBlur,
-  }: EditableRowProps) {
-    const hasMissing =
-      row.some(isMissing);
-
-    const hasInvalid =
-      row.some(
-        (_, column) =>
-          invalidCells.has(
-            cellKey(rowIndex, column)
-          )
-      );
-
-    return (
-      <tr
-        onFocusCapture={() =>
-          onFocus(rowIndex)
-        }
-        onBlurCapture={event => {
-          if (
-            !event.currentTarget.contains(
-              event.relatedTarget as Node | null
-            )
-          ) {
-            onBlur();
-          }
-        }}
-      >
-        <th
-          scope="row"
-          className="sticky left-0 z-10 border-b border-r border-[#29374B] bg-[#182335] px-3 py-2 text-xs text-slate-400"
-        >
-          {rowIndex + 1}
-        </th>
-
-        <td className="border-b border-r border-[#29374B] p-2">
-
-          <div className="flex flex-wrap gap-1">
-
-            {hasMissing && (
-              <IssuePill type="Missing" />
-            )}
-
-            {hasInvalid && (
-              <IssuePill type="Invalid" />
-            )}
-
-            {duplicate && (
-              <IssuePill type="Duplicate" />
-            )}
-
-            {!hasMissing &&
-              !hasInvalid &&
-              !duplicate && (
-                <span className="rounded-md bg-emerald-950/60 px-2 py-1 text-[11px] font-semibold text-emerald-300">
-                  Clear
-                </span>
-              )}
-          </div>
-        </td>
-
-        {row.map((value, column) => {
-          const reason = invalidCells.get(
-            cellKey(rowIndex, column)
-          );
-
-          return (
-            <td
-              key={column}
-              className={`min-w-44 border-b border-r border-[#29374B] p-1 ${
-                reason
-                  ? "bg-rose-950/30"
-                  : isMissing(value)
-                    ? "bg-amber-950/25"
-                    : duplicate
-                      ? "bg-violet-950/20"
-                      : "bg-[#182335]"
-              }`}
-            >
-              <EditableCell
-                value={value}
-                reason={reason}
-                empty={isMissing(value)}
-                label={`Row ${rowIndex + 1}, ${headers[column]}`}
-                onCommit={newValue =>
-                  onEdit(
-                    rowIndex,
-                    column,
-                    newValue
-                  )
-                }
-              />
-            </td>
-          );
-        })}
-      </tr>
-    );
-  }
-);
-
-// ========================================================
-// ABOUT PAGE
-// ========================================================
-
-function About() {
-  return (
-    <main className="mx-auto max-w-4xl space-y-5 px-5 py-10">
-
-      <SectionHeading
-        eyebrow="About this application"
-        title="CSVGuard"
-        description="A browser-based workspace for structured data cleaning and validation."
-      />
-
-      <div className={`${CSS.panel} space-y-4 p-6 text-sm leading-7 text-slate-300`}>
-
-        <p>
-          CSVGuard supports multiple CSV,
-          flat JSON and flat XML files. Up to five
-          datasets can be open, with a configured
-          maximum of 20 MB per file.
-        </p>
-
-        <p>
-          The application detects missing values,
-          invalid cells and exact duplicate rows.
-          It provides type inference, manual
-          validation rules, an editable paginated
-          table and detailed quality reports.
-        </p>
-
-        <p>
-          Reports are available as CSV and JSON.
-          A printable quality summary can be
-          saved as PDF using the browser's
-          Print dialog.
-        </p>
-
-        <p>
-          Files are processed locally in the
-          browser and are not uploaded to a
-          backend by this application. Session
-          data is lost when the page reloads.
-          Large datasets can still require
-          significant memory and processing time.
-        </p>
-      </div>
-    </main>
-  );
-}
+@media(max-width:560px){.cg-app{border:0;border-radius:0;box-shadow:none;max-width:none}.cg-host{padding:0}.cg-main{padding:18px 15px 23px}}
+@media(max-width:345px){.cg-main{padding-left:11px;padding-right:11px}.cg-metric{padding:12px}.cg-health-top{padding:17px}.cg-ring{width:70px;height:70px}.cg-ring span{width:55px;height:55px}.cg-health h2{font-size:39px}.cg-record{gap:7px;padding:12px 9px}}
+@media(prefers-reduced-motion:reduce){.cg-primary:active{transform:none}}
+`;
