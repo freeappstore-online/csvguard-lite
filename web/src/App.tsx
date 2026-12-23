@@ -1,4 +1,4 @@
-import {
+﻿import {
   useCallback,
   useEffect,
   useMemo,
@@ -44,6 +44,7 @@ type Dataset = ParsedData & {
   fileName: string;
   fileSize: number;
   originalRows: string[][];
+  exportedRows?: string[][]; // immutable snapshot when a corrected download was requested
 };
 
 const isMissing = (value: string) => value.trim() === "";
@@ -83,28 +84,46 @@ function csvHeaderDelimiter(source: string): "," | ";" | "" {
 function parseCSV(source: string): ParsedData {
   const text = source.replace(/^\uFEFF/, "").replace(/^(?:[ \t]*\r?\n)+/, "");
   const headerDelimiter = csvHeaderDelimiter(text);
-  const result = Papa.parse<string[]>(text, {
+  const records: string[][] = [];
+  let cursor = 0;
+  let parseError: string | undefined;
+  let csvDelimiter: "," | ";" = headerDelimiter === ";" ? ";" : ",";
+  Papa.parse<string[]>(text, {
     delimiter: headerDelimiter,
     delimitersToGuess: [",", ";"],
-    skipEmptyLines: "greedy",
+    // Greedy skipping silently discards records such as ",," and ";;".
+    // Use Papa's logical record offsets to skip only physically blank lines.
+    // A quoted empty field ("") or explicit delimiter is a real data record.
+    skipEmptyLines: false,
+    step(result, parser) {
+      if (result.errors.length) {
+        parseError = result.errors[0].message;
+        parser.abort();
+        return;
+      }
+      const end = result.meta.cursor;
+      const row = result.data;
+      const physicalBlank = row.length === 1 && isMissing(row[0]) &&
+        text.slice(cursor, end).trim() === "";
+      cursor = end;
+      csvDelimiter = result.meta.delimiter === ";" ? ";" : ",";
+      if (!physicalBlank) records.push(row);
+    },
   });
-  if (result.errors.length > 0) {
-    throw new Error(`CSV parsing failed: ${result.errors[0].message}`);
-  }
-  if (result.data.length < 2) {
+  if (parseError) throw new Error(`CSV parsing failed: ${parseError}`);
+  if (records.length < 2) {
     throw new Error("CSV must contain a header and at least one data row.");
   }
-  const headers = result.data[0].map(
+  const headers = records[0].map(
     (name, index) => name.trim() || `Column ${index + 1}`
   );
   if (new Set(headers).size !== headers.length) {
     throw new Error("CSV column headers must be unique.");
   }
-  const rows = result.data.slice(1);
+  const rows = records.slice(1);
   if (rows.some((row) => row.length !== headers.length)) {
     throw new Error("Some CSV rows have a different number of columns.");
   }
-  const csvDelimiter = result.meta.delimiter === ";" ? ";" : ",";
   return { headers, rows, csvDelimiter };
 }
 
@@ -270,7 +289,13 @@ function downloadText(content: string, name: string, mime: string): void {
 function correctedFile(dataset: Dataset): { name: string; content: string; mime: string } {
   let content: string, mime: string;
   if (dataset.format === "csv") {
-    content = Papa.unparse([dataset.headers, ...dataset.rows], { delimiter: dataset.csvDelimiter ?? ",", escapeFormulae: true });
+    content = Papa.unparse([dataset.headers, ...dataset.rows], {
+      delimiter: dataset.csvDelimiter ?? ",",
+      escapeFormulae: true,
+      // Preserve a missing single-column record on re-import rather than
+      // serializing it as a physical blank line that should be skipped.
+      quotes: dataset.headers.length === 1 ? (value: unknown) => value === "" : false,
+    });
     mime = "text/csv;charset=utf-8";
   } else if (dataset.format === "json") {
     const records = (dataset.jsonRecords ?? []).map((original, ri) => {
@@ -515,6 +540,24 @@ function MobileWorkspace({ screen, goTo, navigateHref }: { screen: Screen; goTo:
     setView("all"); setSearchQuery(""); setColumnFilter(null); setPage(0); setEditor(null);
   };
   const draftDirty = Boolean(editor && dataset && editor.draft.some((value, ci) => value !== dataset.rows[editor.rowIndex][ci]));
+  const hasUnexportedEdits = useMemo(() => datasets.some(file => {
+    const baseline = file.exportedRows ?? file.originalRows;
+    return file.rows !== baseline && file.rows.some((row, ri) =>
+      row !== baseline[ri] && row.some((value, ci) => value !== baseline[ri][ci]));
+  }), [datasets]);
+
+  // Only install the page-leave guard when work is at risk. This avoids
+  // interfering with browser history caching for a clean workspace.
+  useEffect(() => {
+    if (!draftDirty && !hasUnexportedEdits && !loading) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [draftDirty, hasUnexportedEdits, loading]);
+
   const canDiscardDraft = () => !draftDirty || window.confirm("Discard the unsaved changes to this record?");
   const switchFile = (id: number) => {
     if (id === activeId || !datasets.some(item => item.id === id)) return;
@@ -618,7 +661,7 @@ function MobileWorkspace({ screen, goTo, navigateHref }: { screen: Screen; goTo:
   };
   const resetEdits = () => {
     if (!dataset || !stats.edited || !canDiscardDraft() || !window.confirm("Reset all saved edits in this file to the original values?")) return;
-    setDataset(previous => ({ ...previous, rows: previous.originalRows.map(row => [...row]) }));
+    setDataset(previous => ({ ...previous, rows: previous.originalRows.map(row => [...row]), exportedRows: undefined }));
     setEditor(null); setError(""); setPage(0); setNotice("Original values restored");
   };
 
@@ -642,6 +685,9 @@ function MobileWorkspace({ screen, goTo, navigateHref }: { screen: Screen; goTo:
     try {
       const result = correctedFile(dataset);
       downloadText(result.content, result.name, result.mime);
+      // Browsers do not expose a reliable download-completed event to this
+      // page. Remember the exact rows for which download was requested.
+      setDataset(previous => ({ ...previous, exportedRows: dataset.rows }));
       setError(""); setNotice("File download requested");
     } catch (cause: unknown) { setError(cause instanceof Error ? cause.message : "Download failed."); }
   };
@@ -650,6 +696,9 @@ function MobileWorkspace({ screen, goTo, navigateHref }: { screen: Screen; goTo:
     if (!datasets.length || !readyForExport()) return;
     try {
       downloadBlob(makeZip(datasets), "CSVGuard_corrected_files.zip");
+      setDatasets(previous => previous.map(file => ({
+        ...file, exportedRows: datasets.find(item => item.id === file.id)?.rows ?? file.exportedRows,
+      })));
       setError(""); setNotice("ZIP download requested");
     } catch (cause: unknown) { setError(cause instanceof Error ? cause.message : "ZIP export failed."); }
   };
@@ -784,7 +833,7 @@ function MobileWorkspace({ screen, goTo, navigateHref }: { screen: Screen; goTo:
                   <button type="button" className="cg-list-action" onClick={resetEdits} disabled={!stats.edited}><span className="cg-soft-icon"><Icon name="undo" size={20}/></span><span><strong>Reset edits</strong><small>Restore the original values</small></span><Icon name="chevron" size={20}/></button>
                 </div>
               </section>
-              <p className="cg-privacy"><Icon name="shield" size={16}/> The original file is not modified.</p>
+              <p className="cg-privacy"><Icon name="shield" size={16}/> The original file is not modified. Export edits before closing or refreshing; this workspace is session-only.</p>
             </div>
           )}
 
@@ -792,7 +841,7 @@ function MobileWorkspace({ screen, goTo, navigateHref }: { screen: Screen; goTo:
             <div className="cg-stack">
               <div className="cg-heading"><h1>About</h1></div>
               <div className="cg-card cg-about"><span className="cg-logo cg-large-logo"><Icon name="shield" size={30}/></span><h2>CSVGuard Lite</h2><p>Import, inspect, edit and export structured datasets directly on your device.</p></div>
-              <section className="cg-card cg-about-detail"><h2>Supported files</h2><p>Comma- or semicolon-delimited CSV, flat JSON arrays and repeating flat XML records, up to 10 files, 20 MB each. Nested JSON and complex XML are not supported.</p><h2>Quality checks</h2><p>Missing values are blank or whitespace-only cells. Duplicate detection compares every field in a row. The clear-row percentage reflects these two checks, not a complete data-quality certification.</p><h2>Privacy &amp; exports</h2><p>File processing happens in your browser. Unedited JSON values keep their original types; edited JSON fields are saved as text. CSV exports escape spreadsheet formulas for safety.</p></section>
+              <section className="cg-card cg-about-detail"><h2>Supported files</h2><p>Comma- or semicolon-delimited CSV, flat JSON arrays and repeating flat XML records, up to 10 files, 20 MB each. Nested JSON and complex XML are not supported.</p><h2>Quality checks</h2><p>Missing values are blank or whitespace-only cells. Duplicate detection compares every field in a row. The clear-row percentage reflects these two checks, not a complete data-quality certification.</p><h2>Privacy &amp; exports</h2><p>File processing happens in your browser. The workspace is session-only: export changes before refreshing or closing. Unedited JSON values keep their original types; edited JSON fields are saved as text. CSV exports escape spreadsheet formulas for safety.</p></section>
             </div>
           )}
         </div>
