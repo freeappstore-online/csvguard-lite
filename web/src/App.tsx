@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import Papa from "papaparse";
+import { createPortal } from "react-dom";
 import { initApp } from "@freeappstore/sdk";
 import { type NavItem, Shell } from "@freeappstore/sdk/ui";
 
@@ -20,7 +21,7 @@ const NAV: NavItem[] = [
   { label: "Export", href: "/export", title: "CSVGuard — Export", icon: <Icon name="download" size={22}/> },
 ];
 
-const MAX_FILE_SIZE = 3 * 1024 * 1024;
+const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const MAX_DATASETS = 10;
 const MAX_EXPORT_BYTES = 64 * 1024 * 1024;
 
@@ -34,6 +35,7 @@ type ParsedData = {
   rows: string[][];
   jsonRecords?: JsonRecord[];
   xmlSource?: string;
+  csvDelimiter?: "," | ";";
 };
 
 type Dataset = ParsedData & {
@@ -57,31 +59,53 @@ function fileStem(name: string): string {
 }
 
 // ------------------- CSV -------------------
+// Inspect the first logical record, ignoring delimiters inside quoted fields.
+// This avoids interpreting decimal commas in semicolon CSV data as separators.
+function csvHeaderDelimiter(source: string): "," | ";" | "" {
+  let quoted = false, commas = 0, semicolons = 0;
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (c === '"') {
+      if (quoted && source[i + 1] === '"') { i++; continue; }
+      quoted = !quoted;
+    } else if (!quoted) {
+      if (c === "\r" || c === "\n") break;
+      if (c === ",") commas++;
+      else if (c === ";") semicolons++;
+    }
+  }
+  if (semicolons && !commas) return ";";
+  if (commas && !semicolons) return ",";
+  if (!commas && !semicolons) return ","; // single-column CSV
+  return ""; // ambiguous header: let Papa inspect the data
+}
+
 function parseCSV(source: string): ParsedData {
-  const result = Papa.parse<string[]>(source.replace(/^\uFEFF/, ""), {
-    delimiter: ",",
+  const text = source.replace(/^\uFEFF/, "").replace(/^(?:[ \t]*\r?\n)+/, "");
+  const headerDelimiter = csvHeaderDelimiter(text);
+  const result = Papa.parse<string[]>(text, {
+    delimiter: headerDelimiter,
+    delimitersToGuess: [",", ";"],
     skipEmptyLines: "greedy",
   });
-
   if (result.errors.length > 0) {
     throw new Error(`CSV parsing failed: ${result.errors[0].message}`);
   }
   if (result.data.length < 2) {
     throw new Error("CSV must contain a header and at least one data row.");
   }
-
   const headers = result.data[0].map(
     (name, index) => name.trim() || `Column ${index + 1}`
   );
   if (new Set(headers).size !== headers.length) {
     throw new Error("CSV column headers must be unique.");
   }
-
   const rows = result.data.slice(1);
   if (rows.some((row) => row.length !== headers.length)) {
     throw new Error("Some CSV rows have a different number of columns.");
   }
-  return { headers, rows };
+  const csvDelimiter = result.meta.delimiter === ";" ? ";" : ",";
+  return { headers, rows, csvDelimiter };
 }
 
 // ------------------- JSON -------------------
@@ -246,7 +270,7 @@ function downloadText(content: string, name: string, mime: string): void {
 function correctedFile(dataset: Dataset): { name: string; content: string; mime: string } {
   let content: string, mime: string;
   if (dataset.format === "csv") {
-    content = Papa.unparse([dataset.headers, ...dataset.rows], { escapeFormulae: true });
+    content = Papa.unparse([dataset.headers, ...dataset.rows], { delimiter: dataset.csvDelimiter ?? ",", escapeFormulae: true });
     mime = "text/csv;charset=utf-8";
   } else if (dataset.format === "json") {
     const records = (dataset.jsonRecords ?? []).map((original, ri) => {
@@ -532,7 +556,7 @@ function MobileWorkspace({ screen, goTo, navigateHref }: { screen: Screen; goTo:
             throw new Error("Unsupported file type.");
           }
           if (!file.size) throw new Error("File is empty.");
-          if (file.size > MAX_FILE_SIZE) throw new Error("File exceeds 3 MB.");
+          if (file.size > MAX_FILE_SIZE) throw new Error("File exceeds 20 MB.");
           const text = await file.text();
           const parsed = extension === "csv" ? parseCSV(text) : extension === "json" ? parseJSON(text) : parseXML(text);
           imported.push({ ...parsed, id: nextId.current++, format: extension, fileName: file.name, fileSize: file.size,
@@ -605,7 +629,7 @@ function MobileWorkspace({ screen, goTo, navigateHref }: { screen: Screen; goTo:
       dataset.rows.forEach((row, ri) => row.forEach((cell, ci) => {
         if (isMissing(cell)) entries.push([String(ri + 1), dataset.headers[ci], ...row]);
       }));
-      const csv = Papa.unparse([["Row Number", "Missing Column", ...dataset.headers], ...entries], { escapeFormulae: true });
+      const csv = Papa.unparse([["Row Number", "Missing Column", ...dataset.headers], ...entries], { delimiter: dataset.csvDelimiter ?? ",", escapeFormulae: true });
       downloadText("\uFEFF" + csv, fileStem(dataset.fileName) + "_missing_values.csv", "text/csv;charset=utf-8");
       setError(""); setNotice("Report download requested");
     } catch (cause: unknown) {
@@ -633,7 +657,7 @@ function MobileWorkspace({ screen, goTo, navigateHref }: { screen: Screen; goTo:
   const shownScreen = screen;
   return (
     <Shell app={fas} appName="CSVGuard" nav={NAV} navPlacement="bottom" onNavigate={navigateHref} statusBar={false}
-      about={<div><p>CSVGuard checks for missing values and exact duplicate rows in up to 10 CSV, flat JSON or flat XML files (3 MB each). Files are processed on your device; edited JSON fields are exported as text.</p></div>}>
+      about={<div><p>CSVGuard checks for missing values and exact duplicate rows in up to 10 CSV, flat JSON or flat XML files (20 MB each). Files are processed on your device; edited JSON fields are exported as text.</p></div>}>
     <div className="cg-host">
       <style>{MOBILE_STYLES}</style>
       <div className="cg-app" ref={attachFrame}>
@@ -651,7 +675,7 @@ function MobileWorkspace({ screen, goTo, navigateHref }: { screen: Screen; goTo:
                   <h1>Import your files</h1>
                   <p>Check CSV, JSON and XML files for missing values and duplicate records.</p>
                   <button type="button" className="cg-primary" onClick={chooseFile} disabled={loading}><Icon name="folder" size={21}/>{loading ? "Reading files…" : "Choose files"}</button>
-                  <div className="cg-format-row"><span>CSV</span><span>JSON</span><span>XML</span><span className="cg-format-limit">3 MB each · up to 10 files</span></div>
+                  <div className="cg-format-row"><span>CSV</span><span>JSON</span><span>XML</span><span className="cg-format-limit">20 MB each · up to 10 files</span></div>
                   <div className="cg-privacy"><Icon name="shield" size={16}/> Files stay on your device</div>
                 </div>
               ) : (
@@ -768,7 +792,7 @@ function MobileWorkspace({ screen, goTo, navigateHref }: { screen: Screen; goTo:
             <div className="cg-stack">
               <div className="cg-heading"><h1>About</h1></div>
               <div className="cg-card cg-about"><span className="cg-logo cg-large-logo"><Icon name="shield" size={30}/></span><h2>CSVGuard Lite</h2><p>Import, inspect, edit and export structured datasets directly on your device.</p></div>
-              <section className="cg-card cg-about-detail"><h2>Supported files</h2><p>Comma-separated CSV, flat JSON arrays and repeating flat XML records, up to 10 files, 3 MB each. Nested JSON and complex XML are not supported.</p><h2>Quality checks</h2><p>Missing values are blank or whitespace-only cells. Duplicate detection compares every field in a row. The clear-row percentage reflects these two checks, not a complete data-quality certification.</p><h2>Privacy &amp; exports</h2><p>File processing happens in your browser. Unedited JSON values keep their original types; edited JSON fields are saved as text. CSV exports escape spreadsheet formulas for safety.</p></section>
+              <section className="cg-card cg-about-detail"><h2>Supported files</h2><p>Comma- or semicolon-delimited CSV, flat JSON arrays and repeating flat XML records, up to 10 files, 20 MB each. Nested JSON and complex XML are not supported.</p><h2>Quality checks</h2><p>Missing values are blank or whitespace-only cells. Duplicate detection compares every field in a row. The clear-row percentage reflects these two checks, not a complete data-quality certification.</p><h2>Privacy &amp; exports</h2><p>File processing happens in your browser. Unedited JSON values keep their original types; edited JSON fields are saved as text. CSV exports escape spreadsheet formulas for safety.</p></section>
             </div>
           )}
         </div>
@@ -804,35 +828,98 @@ function EditorSheet({ dataset, editor, updateDraft, close, save }: {
   dataset: Dataset; editor: RecordEditor; updateDraft: (ci: number, value: string) => void; close: () => void; save: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const scrollFrame = useRef<number | null>(null);
   const changed = editor.draft.some((value, ci) => value !== dataset.rows[editor.rowIndex][ci]);
   const missing = editor.draft.filter(isMissing).length;
   const dismiss = () => { if (!changed || window.confirm("Discard changes to this record?")) close(); };
 
-  useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialogRef.current?.focus();
-    return () => { if (previous && document.contains(previous)) previous.focus(); };
+  // Keep the focused field in the independently scrolling editor body. Do not
+  // scroll the page or the footer into the area hidden by the soft keyboard.
+  const keepFieldVisible = useCallback(() => {
+    if (scrollFrame.current !== null) window.cancelAnimationFrame(scrollFrame.current);
+    scrollFrame.current = window.requestAnimationFrame(() => {
+      scrollFrame.current = null;
+      const body = bodyRef.current;
+      const field = document.activeElement;
+      if (!body || !(field instanceof HTMLElement) || !body.contains(field)) return;
+      const area = body.getBoundingClientRect(), rect = field.getBoundingClientRect();
+      const inset = 8;
+      if (rect.height > area.height - inset * 2 || rect.top < area.top + inset) {
+        body.scrollTop += rect.top - area.top - inset;
+      } else if (rect.bottom > area.bottom - inset) {
+        body.scrollTop += rect.bottom - area.bottom + inset;
+      }
+    });
   }, []);
 
-  return <div className="cg-sheet-layer" onClick={e => { if (e.target === e.currentTarget) dismiss(); }}>
-    <div className="cg-sheet" role="dialog" aria-modal="true" aria-labelledby="cg-editor-title" tabIndex={-1} ref={dialogRef} onKeyDown={e => {
-      if (e.key === "Escape") dismiss();
-      if (e.key === "Tab") {
-        const items = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)") ?? []);
-        if (!items.length) return;
-        const first = items[0], last = items[items.length - 1];
-        if (e.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-      }
-    }}>
-      <div className="cg-sheet-grip" aria-hidden="true"/>
-      <header className="cg-sheet-head"><div><h2 id="cg-editor-title">Edit row {number(editor.rowIndex + 1)}</h2><p>{missing ? counted(missing, "missing value") : "No missing values"}</p></div><button className="cg-icon-button" aria-label="Close editor" type="button" onClick={dismiss}><Icon name="close" size={22}/></button></header>
-      <div className="cg-sheet-body">
-        {dataset.headers.map((header, ci) => <label className={"cg-edit-field " + (isMissing(editor.draft[ci]) ? "cg-edit-missing" : "")} key={ci}><span>{header}{isMissing(editor.draft[ci]) && <small>Missing</small>}</span><input type="text" value={editor.draft[ci]} placeholder="Enter a value" autoComplete="off" spellCheck={false} onChange={e => updateDraft(ci, e.target.value)}/></label>)}
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const viewport = window.visualViewport;
+    const fitVisibleViewport = () => {
+      const root = viewportRef.current;
+      if (!root) return;
+      const height = viewport?.height ?? window.innerHeight;
+      const width = viewport?.width ?? window.innerWidth;
+      // visualViewport is smaller than the layout viewport when a native
+      // keyboard opens; offsets also change when iOS pans a focused field.
+      root.style.top = (viewport?.offsetTop ?? 0) + "px";
+      root.style.left = (viewport?.offsetLeft ?? 0) + "px";
+      root.style.width = Math.max(1, width) + "px";
+      root.style.height = Math.max(1, height) + "px";
+      root.classList.toggle("cg-editor-compact", height < 560);
+      keepFieldVisible();
+    };
+    fitVisibleViewport();
+    dialogRef.current?.focus({ preventScroll: true });
+    viewport?.addEventListener("resize", fitVisibleViewport);
+    viewport?.addEventListener("scroll", fitVisibleViewport);
+    window.addEventListener("resize", fitVisibleViewport);
+    return () => {
+      viewport?.removeEventListener("resize", fitVisibleViewport);
+      viewport?.removeEventListener("scroll", fitVisibleViewport);
+      window.removeEventListener("resize", fitVisibleViewport);
+      if (scrollFrame.current !== null) window.cancelAnimationFrame(scrollFrame.current);
+      if (previous && document.contains(previous)) previous.focus({ preventScroll: true });
+    };
+  }, [keepFieldVisible]);
+
+  return createPortal(
+    <div className="cg-app cg-editor-viewport" ref={viewportRef}>
+      <div className="cg-sheet-layer" onClick={e => { if (e.target === e.currentTarget) dismiss(); }}>
+        <div className="cg-sheet" role="dialog" aria-modal="true" aria-labelledby="cg-editor-title" tabIndex={-1} ref={dialogRef} onKeyDown={e => {
+          if (e.key === "Escape") dismiss();
+          if (e.key === "Tab") {
+            const items = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), textarea:not(:disabled)") ?? []);
+            if (!items.length) return;
+            const first = items[0], last = items[items.length - 1];
+            if (e.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) { e.preventDefault(); last.focus(); }
+            else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+          }
+        }}>
+          <div className="cg-sheet-grip" aria-hidden="true"/>
+          <header className="cg-sheet-head"><div><h2 id="cg-editor-title">Edit row {number(editor.rowIndex + 1)}</h2><p>{missing ? counted(missing, "missing value") : "No missing values"}</p></div><button className="cg-icon-button" aria-label="Close editor" type="button" onClick={dismiss}><Icon name="close" size={22}/></button></header>
+          <div className="cg-sheet-body" ref={bodyRef} onFocusCapture={keepFieldVisible}>
+            {dataset.headers.map((header, ci) => {
+              const original = dataset.rows[editor.rowIndex][ci];
+              // Long existing values have a stable multiline editor instead
+              // of a horizontally scrolling single-line field.
+              const longField = original.length >= 80 || /[\r\n]/.test(original);
+              return <label className={"cg-edit-field " + (isMissing(editor.draft[ci]) ? "cg-edit-missing" : "")} key={ci}>
+                <span>{header}{isMissing(editor.draft[ci]) && <small>Missing</small>}</span>
+                {longField
+                  ? <textarea rows={3} value={editor.draft[ci]} placeholder="Enter a value" autoComplete="off" spellCheck={false} onChange={e => updateDraft(ci, e.target.value)}/>
+                  : <input type="text" value={editor.draft[ci]} placeholder="Enter a value" autoComplete="off" spellCheck={false} onChange={e => updateDraft(ci, e.target.value)}/>}
+              </label>;
+            })}
+          </div>
+          <footer className="cg-sheet-footer"><button className="cg-primary" type="button" disabled={!changed} onClick={save}><Icon name="check" size={20}/> Save changes</button></footer>
+        </div>
       </div>
-      <footer className="cg-sheet-footer"><button className="cg-primary" type="button" disabled={!changed} onClick={save}><Icon name="check" size={20}/> Save changes</button></footer>
-    </div>
-  </div>;
+    </div>,
+    document.body
+  );
 }
 // Small, consistent icons: no extra icon package needed.
 type IconName = "sparkle" | "shield" | "upload" | "folder" | "database" | "file" | "check" | "alert" | "copy" | "edit" | "rows" | "columns" | "search" | "undo" | "download" | "home" | "chevron" | "back" | "close" | "info" | "plus";
@@ -884,10 +971,10 @@ const MOBILE_STYLES = `
   --cg-violet:#382e56;--cg-violet-ink:#cfc3ff;--cg-good:#204435;--cg-good-ink:#a7ecc7
 }
 .cg-app *, .cg-app *::before,.cg-app *::after{box-sizing:border-box}
-.cg-app button,.cg-app input,.cg-app select{font:inherit}
+.cg-app button,.cg-app input,.cg-app select,.cg-app textarea{font:inherit}
 .cg-app button{cursor:pointer;border:0;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .cg-app button:disabled{cursor:default;opacity:.43}
-.cg-app button:focus-visible,.cg-app input:focus-visible,.cg-app select:focus-visible{outline:3px solid #61b696;outline-offset:2px}
+.cg-app button:focus-visible,.cg-app input:focus-visible,.cg-app select:focus-visible,.cg-app textarea:focus-visible{outline:3px solid #61b696;outline-offset:2px}
 .cg-app h1,.cg-app h2,.cg-app h3,.cg-app p{margin:0}
 .cg-app svg{flex-shrink:0}
 .cg-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
@@ -1015,20 +1102,31 @@ const MOBILE_STYLES = `
 .cg-error button{display:grid;place-items:center;background:transparent;color:inherit;padding:0;min-width:28px;min-height:28px}
 .dark .cg-error{background:#432b24;color:#ffc5ae}
 .cg-toast{position:absolute;z-index:5;bottom:17px;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center;justify-content:center;background:#183e31;color:#fff;padding:12px 15px;max-width:calc(100% - 28px);width:max-content;font-weight:650;font-size:13px;border-radius:14px;box-shadow:0 6px 14px #14291d25}
+.cg-editor-viewport{position:fixed;inset:0 auto auto 0;z-index:1000;max-width:none;width:100%;height:100dvh;min-height:0;margin:0;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:hidden}
 .cg-sheet-layer{position:absolute;inset:0;z-index:9;background:#12231fc2;display:flex;align-items:flex-end;justify-content:center}
-.cg-sheet{display:flex;flex-direction:column;background:var(--cg-card);color:var(--cg-ink);width:100%;max-height:94%;min-height:min(78%,330px);border-radius:25px 25px 0 0;outline:none;overflow:hidden;box-shadow:0 -18px 60px #0b1c1a33}
+.cg-sheet{display:flex;flex-direction:column;background:var(--cg-card);color:var(--cg-ink);width:100%;max-width:520px;max-height:94%;min-height:0;border-radius:25px 25px 0 0;outline:none;overflow:hidden;box-shadow:0 -18px 60px #0b1c1a33}
 .cg-sheet-grip{height:4px;width:39px;border-radius:4px;background:var(--cg-line);margin:10px auto 3px;flex:none}
 .cg-sheet-head{padding:10px 17px 13px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex:none;border-bottom:1px solid var(--cg-line)}
 .cg-sheet-head h2{font-size:22px;font-weight:800;letter-spacing:-.6px}
 .cg-sheet-head p{color:var(--cg-sub);font-size:13px;margin-top:3px}
-.cg-sheet-body{padding:16px 17px;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:16px}
-.cg-edit-field{display:block}
+.cg-sheet-body{padding:16px 17px;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:16px}
+.cg-edit-field{display:block;flex:none}
 .cg-edit-field>span{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;line-height:1.3;color:var(--cg-ink);font-size:13px;font-weight:700;margin-bottom:7px;overflow-wrap:anywhere}
 .cg-edit-field small{font-size:11px;font-weight:750;color:var(--cg-missing)}
-.cg-edit-field input{display:block;width:100%;min-width:0;font-size:16px;line-height:1.4;padding:13px 12px;min-height:47px;background:var(--cg-bg);border-radius:12px;border:1px solid var(--cg-line);color:var(--cg-ink)}
-.cg-edit-missing input{background:var(--cg-amber);border-color:#d9ad64;color:var(--cg-ink)}
-.cg-edit-field input::placeholder{color:var(--cg-sub)}
+.cg-edit-field input,.cg-edit-field textarea{display:block;width:100%;min-width:0;font-size:16px;line-height:1.4;padding:13px 12px;min-height:47px;background:var(--cg-bg);border-radius:12px;border:1px solid var(--cg-line);color:var(--cg-ink)}
+.cg-edit-missing input,.cg-edit-missing textarea{background:var(--cg-amber);border-color:#d9ad64;color:var(--cg-ink)}
+.cg-edit-field input::placeholder,.cg-edit-field textarea::placeholder{color:var(--cg-sub)}
 .cg-sheet-footer{padding:13px 17px max(16px,env(safe-area-inset-bottom,0px));background:var(--cg-card);border-top:1px solid var(--cg-line);flex:none}
+.cg-edit-field textarea{resize:vertical;min-height:92px;max-height:180px;white-space:pre-wrap}
+.cg-editor-compact .cg-sheet{height:100%;max-height:100%;border-radius:16px 16px 0 0}
+.cg-editor-compact .cg-sheet-grip{display:none}
+.cg-editor-compact .cg-sheet-head{padding:6px 14px}
+.cg-editor-compact .cg-sheet-head h2{font-size:18px;line-height:1.22}
+.cg-editor-compact .cg-sheet-head p{font-size:12px;margin-top:2px}
+.cg-editor-compact .cg-sheet-body{padding:10px 14px;gap:12px}
+.cg-editor-compact .cg-sheet-footer{padding:8px 14px}
+.cg-editor-compact .cg-sheet-footer .cg-primary{min-height:44px;padding:9px 12px}
+.cg-editor-compact .cg-edit-field textarea{max-height:112px}
  
 .cg-files-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .cg-files-heading>span{font-size:12px;font-weight:650;color:var(--cg-sub)}
