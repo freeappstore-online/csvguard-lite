@@ -16,6 +16,10 @@
     "build": "pnpm --filter @csvguard-lite/web build",
     "preview": "pnpm --filter @csvguard-lite/web preview",
     "typecheck": "pnpm --filter @csvguard-lite/web exec tsc -b",
-    "test": "pnpm --filter @csvguard-lite/web test"
+    "test": "pnpm --filter @csvguard-lite/web test",
+    "test:regression": "pnpm build && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2"
   }
 }
